@@ -46,6 +46,7 @@ model Customer {
   @@index([organisationId, createdAt, id])
 }
 model Invoice {
+  collection CollectionCase?
   links CheckoutLink[]
   id             String       @id @default(uuid()) @db.Uuid
   organisationId String       @db.Uuid
@@ -134,4 +135,35 @@ model CheckoutEvent {
   type String
   outcome String
   createdAt DateTime @default(now())
+}
+
+model CollectionCase {
+  organisationId String @db.Uuid
+  invoiceId String @db.Uuid
+  invoice Invoice @relation(fields:[organisationId,invoiceId],references:[organisationId,id])
+  channel String
+  disputed Boolean @default(false)
+  promisedOn DateTime? @db.Date
+  updatedBy String
+  updatedAt DateTime @updatedAt
+  reminders Reminder[]
+  @@id([organisationId,invoiceId])
+}
+
+model Reminder {
+  id String @id @default(uuid()) @db.Uuid
+  organisationId String @db.Uuid
+  invoiceId String @db.Uuid
+  collection CollectionCase @relation(fields:[organisationId,invoiceId], references:[organisationId,invoiceId])
+  offsetDays Int
+  channel String
+  status String @default("QUEUED")
+  attempts Int @default(0)
+  nextAttemptAt DateTime
+  processedAt DateTime?
+  preview Json?
+  createdAt DateTime @default(now())
+  @@unique([organisationId,invoiceId,offsetDays])
+  @@index([organisationId,status,nextAttemptAt])
+  @@index([organisationId,createdAt,id])
 }

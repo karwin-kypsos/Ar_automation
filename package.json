@@ -1,7 +1,7 @@
 {
   "name": "krypsos-ar-backend",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Backend-only AR automation foundation",
   "scripts": {
     "dev": "nest start --watch",
@@ -12,7 +12,9 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "test:integration": "node --test test/api.cjs",
-    "provision": "node scripts/provision.cjs"
+    "provision": "node scripts/provision.cjs",
+    "reminders": "node dist/reminders/worker.js",
+    "reminders:watch": "node dist/reminders/worker.js --watch"
   },
   "engines": {
     "node": ">=22.18.0"

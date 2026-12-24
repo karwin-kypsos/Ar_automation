@@ -1,3 +1,4 @@
+import { CollectionsController } from './reminders/controller';
 import { CheckoutController, StripeSandbox } from './checkout';
 import { PaymentsController } from './payments/payments.controller';
 import { Controller, Get, Module } from '@nestjs/common';
@@ -13,6 +14,7 @@ class HealthController {
 }
 @Module({
   controllers: [
+    CollectionsController,
     CheckoutController,
     PaymentsController,
     HealthController,

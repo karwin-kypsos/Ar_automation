@@ -1,4 +1,4 @@
-# Krypsos AR — backend foundation (0.4.0)
+# Krypsos AR — backend foundation (0.5.0)
 
 Backend-only initial checkpoint, not a deployed or production-ready financial platform. The frontend and customer portal are the teammate's responsibility. This repository contains no frontend implementation.
 
@@ -13,7 +13,7 @@ Implemented in source:
 - Pure TypeScript domain tests
 - Versioned OpenAPI contract for the frontend
 
-Not implemented: organisation self-service onboarding, identity provider and membership provisioning UI, live payment gateway, collection worker, email/WhatsApp, ERP integrations, disputes, AI, full e2e security and RLS. Do not use with live financial data.
+Not implemented: organisation self-service onboarding, identity provider and membership provisioning UI, live payment gateway, live email/WhatsApp, ERP integrations, dispute resolution, AI, full e2e security and RLS. Do not use with live financial data.
 
 ## Local setup
 
@@ -96,3 +96,22 @@ Disabled by default. Use a separate test database and a dedicated Stripe test ac
 5. Check GET /api/v1/payments and /api/v1/audit-logs. A paid session allocates only against an exact, still-issued balance. Otherwise the receipt stays unapplied in /api/v1/reconciliation and the link records REVIEW. Duplicate delivery has no additional financial effect. Unknown sessions are ignored. Failed or expired sessions do not create receipts.
 
 Automated tests use Stripe's signature generator and verifier with synthetic secrets, a stubbed session API and real PostgreSQL. They do not call Stripe. Verify hosted checkout, webhook delivery and failure flows separately in a configured provider sandbox before rollout.
+
+## Collections worker (v0.5)
+
+The standalone worker uses PostgreSQL as a durable queue. It only generates email and WhatsApp previews and internal review entries. It never contacts recipients or a provider. No worker runs inside the API process.
+
+1. Run the migrations and build. Set REMINDER_ORG_ID to one organisation UUID per worker process.
+2. Enroll an issued invoice with PUT /api/v1/collections/{invoiceId} as ADMIN or FINANCE. Each PUT replaces all three fields. A dispute, PAUSED channel or promise through the current UTC date suspends scheduling. Send null to clear a promise.
+3. Run `npm run reminders` once or `npm run reminders:watch` for a pass every 60 seconds after the last pass completes. Each pass processes up to 100 ready entries. Stop with SIGTERM or Ctrl-C.
+4. Inspect GET /api/v1/collections/{invoiceId} and GET /api/v1/reminders?invoiceId={invoiceId}. GET /api/v1/reminders?status=ESCALATED lists internal review history. Check the current case before acting on historical entries.
+
+Example PUT body:
+
+```json
+{"channel":"EMAIL","disputed":false,"promisedOn":null}
+```
+
+REMINDER_DAYS defaults to -3,0,3,7 relative to the UTC due date. Values from -365 through 14 are supported. At 15 and 30 days overdue the worker queues finance and management reviews respectively. Only the most recent eligible milestone runs after downtime or a hold. Each invoice can produce one successful entry per offset. A resumed case can retry a suppressed entry. Settled, disputed, paused, future-issued and void invoices are checked again before rendering. Promises cover the full outstanding balance. Their status reflects the current balance and date, without historical timeliness scoring.
+
+Rendering failures retry after 1, 5 and 25 minutes before becoming FAILED. PREVIEWED means a local payload was created. ESCALATED means an internal entry was recorded. Neither is a delivery receipt.

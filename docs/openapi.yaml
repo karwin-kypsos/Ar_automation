@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Krypsos AR API
-  version: 0.4.0
+  version: 0.5.0
   description: Initial backend API contract. Money amounts are decimal strings in minor units; dates are YYYY-MM-DD.
 servers:
   - url: /api/v1
@@ -392,6 +392,52 @@ paths:
         '401': {description: Invalid signature or unsupported live event}
         '409': {description: Session or receipt data invalid}
         '503': {description: Sandbox disabled or session persistence pending}
+  /collections/{invoiceId}:
+    parameters:
+      - $ref: '#/components/parameters/Organisation'
+      - {name: invoiceId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      summary: Read current collection settings, promise and balance
+      responses:
+        '200':
+          description: Invoice collection case
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CollectionCase'}
+        '404': {description: Case unavailable}
+        default: {description: Invalid input or insufficient access}
+    put:
+      summary: Enroll or replace collection settings for an issued invoice (ADMIN or FINANCE)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CollectionSettings'}
+      responses:
+        '200':
+          description: Updated case
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CollectionCase'}
+        '404': {description: Invoice unavailable}
+        '409': {description: Invoice must be issued}
+        default: {description: Invalid input or insufficient access}
+  /reminders:
+    get:
+      summary: List reminder previews and internal escalation history newest first
+      parameters:
+        - $ref: '#/components/parameters/Organisation'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/After'
+        - {in: query, name: invoiceId, schema: {type: string, format: uuid}}
+        - {in: query, name: status, schema: {$ref: '#/components/schemas/ReminderStatus'}}
+      responses:
+        '200':
+          description: Reminder history
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Reminder'}}
+        default: {description: Invalid query or insufficient access}
 security:
   - bearerAuth: []
 components:
@@ -409,6 +455,43 @@ components:
       required: true
       schema: {type: string, format: uuid}
   schemas:
+    CollectionSettings:
+      type: object
+      required: [channel, disputed, promisedOn]
+      properties:
+        channel: {type: string, enum: [EMAIL, WHATSAPP, PAUSED]}
+        disputed: {type: boolean}
+        promisedOn: {type: string, format: date, nullable: true, description: Hold through this UTC date}
+    CollectionCase:
+      allOf:
+        - $ref: '#/components/schemas/CollectionSettings'
+        - type: object
+          properties:
+            organisationId: {type: string, format: uuid}
+            invoiceId: {type: string, format: uuid}
+            updatedAt: {type: string, format: date-time}
+            updatedBy: {type: string}
+            outstandingMinor: {type: string}
+            days: {type: integer, description: Signed days past due}
+            held: {type: boolean}
+            promise: {type: string, enum: [NONE, ACTIVE, FULFILLED, CANCELLED, BROKEN]}
+    ReminderStatus:
+      type: string
+      enum: [QUEUED, RETRY, PREVIEWED, ESCALATED, FAILED, SUPPRESSED]
+    Reminder:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        organisationId: {type: string, format: uuid}
+        invoiceId: {type: string, format: uuid}
+        offsetDays: {type: integer}
+        channel: {type: string, enum: [EMAIL, WHATSAPP, FINANCE, MANAGEMENT]}
+        status: {$ref: '#/components/schemas/ReminderStatus'}
+        attempts: {type: integer}
+        createdAt: {type: string, format: date-time}
+        nextAttemptAt: {type: string, format: date-time}
+        processedAt: {type: string, format: date-time, nullable: true}
+        preview: {type: object, nullable: true}
     Checkout:
       type: object
       required: [id, invoiceId, amountMinor, currency, expiresAt, status, url]

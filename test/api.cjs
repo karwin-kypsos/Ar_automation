@@ -429,6 +429,107 @@ test('OIDC, membership and invoice isolation', async (t) => {
       ),
     );
   });
+  const settings = { channel: 'EMAIL', disputed: false, promisedOn: null };
+  await t.test(
+    'Collections scheduling, concurrent previews, holds, retries and escalation',
+    async () => {
+      const {
+        ReminderService,
+        PreviewDelivery,
+      } = require('../dist/reminders/service');
+      process.env.REMINDER_DAYS = '-3,0,3,7';
+      const delivery = new PreviewDelivery();
+      const worker = new ReminderService(db, delivery);
+      const issue = () =>
+        request('invoices', 201, {
+          ...invoice,
+          number: randomUUID(),
+          dueOn: '2024-01-10',
+        });
+      const inv = await issue();
+      const config = (body, code = 200, org = a) =>
+        request(
+          'collections/' + inv.id,
+          code,
+          { ...settings, ...body },
+          org,
+          token,
+          'PUT',
+        );
+      const history = () => request('reminders?invoiceId=' + inv.id, 200);
+      let now = new Date('2024-01-07T12:00:00Z');
+      const dispatch = () => worker.dispatch(a, () => now);
+      const schedule = () => worker.schedule(a, now);
+      await config({}, 404, b);
+      await config({ promisedOn: '2024-02-31' }, 400);
+      await config({});
+      await request('collections/' + inv.id, 404, undefined, b);
+      await Promise.all([schedule(), schedule()]);
+      await config({ disputed: true });
+      await dispatch();
+      assert.equal((await history())[0].status, 'SUPPRESSED');
+      await config({ promisedOn: '2024-01-07' });
+      await schedule();
+      await dispatch();
+      assert.equal((await history())[0].attempts, 0);
+      now = new Date('2024-01-08T12:00:00Z');
+      await schedule();
+      await Promise.all([dispatch(), dispatch()]);
+      const jobs = await history();
+      assert.equal(jobs.length, 1);
+      assert.equal(jobs[0].attempts, 1);
+      assert.equal(jobs[0].preview.outstandingMinor, '12345');
+      assert.deepEqual(await request('reminders', 200, undefined, b), []);
+      now = new Date('2024-01-10T12:00:00Z');
+      await config({ channel: 'WHATSAPP' });
+      await schedule();
+      const render = delivery.render.bind(delivery);
+      delivery.render = async () => {
+        throw Error('temporary');
+      };
+      await dispatch();
+      await dispatch();
+      assert.equal((await history())[0].status, 'RETRY');
+      assert.equal((await history())[0].attempts, 1);
+      delivery.render = render;
+      now = new Date('2024-01-10T12:01:00Z');
+      await dispatch();
+      assert.equal((await history())[0].preview.template, 'invoice_reminder');
+      now = new Date('2024-01-25T12:00:00Z');
+      await schedule();
+      await dispatch();
+      assert.equal((await history())[0].channel, 'FINANCE');
+      now = new Date('2024-02-09T12:00:00Z');
+      await schedule();
+      await dispatch();
+      assert.equal((await history())[0].channel, 'MANAGEMENT');
+      assert.equal((await history()).length, 4);
+      const other = await issue();
+      await request('collections/' + other.id, 200, settings, a, token, 'PUT');
+      await schedule();
+      const pay = await request('payments', 201, {
+        customerId: id,
+        externalId: 'settle',
+        amountMinor: '12345',
+        receivedAt: now.toISOString(),
+      });
+      await request('allocations', 201, {
+        paymentId: pay.id,
+        requestId: randomUUID(),
+        items: [{ invoiceId: other.id, amountMinor: '12345' }],
+      });
+      await dispatch();
+      assert.equal(
+        (await request('reminders?invoiceId=' + other.id, 200))[0].status,
+        'SUPPRESSED',
+      );
+      assert.equal((await request('collections/' + other.id, 200)).held, true);
+      execFileSync('npm', ['run', 'reminders'], {
+        env: { ...process.env, REMINDER_ORG_ID: a },
+      });
+      assert.equal((await history()).length, 4);
+    },
+  );
   await db.membership.update({
     where: { organisationId_subject: { organisationId: a, subject } },
     data: { role: 'VIEWER' },
@@ -447,5 +548,6 @@ test('OIDC, membership and invoice isolation', async (t) => {
     items: [{ invoiceId: row.id, amountMinor: '10' }],
   });
   await request('payment-links', 403, { invoiceId: row.id });
-  assert.equal((await request('invoices', 200)).length, 6);
+  await request('collections/' + row.id, 403, settings, a, token, 'PUT');
+  assert.equal((await request('invoices', 200)).length, 8);
 });
