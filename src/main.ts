@@ -13,7 +13,7 @@ export async function createApp() {
     !/^postgres(ql)?:$/.test(new URL(process.env.DATABASE_URL ?? '').protocol)
   )
     throw Error('Invalid DATABASE_URL');
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, { rawBody: true });
   app.setGlobalPrefix('api/v1');
   app.useGlobalPipes(
     new ValidationPipe({

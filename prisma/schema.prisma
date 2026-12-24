@@ -46,6 +46,7 @@ model Customer {
   @@index([organisationId, createdAt, id])
 }
 model Invoice {
+  links CheckoutLink[]
   id             String       @id @default(uuid()) @db.Uuid
   organisationId String       @db.Uuid
   customerId     String       @db.Uuid
@@ -106,4 +107,31 @@ model PaymentEvent {
   createdAt      DateTime @default(now())
   @@unique([organisationId, paymentId, requestId])
   @@index([organisationId, createdAt, id])
+}
+
+model CheckoutLink {
+  id String @id @default(uuid()) @db.Uuid
+  organisationId String @db.Uuid
+  invoiceId String @db.Uuid
+  invoice Invoice @relation(fields:[organisationId, invoiceId],references:[organisationId,id])
+  subject String
+  amountMinor BigInt
+  currency String @db.Char(3)
+  status String @default("PENDING")
+  sessionId String? @unique
+  url String?
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  events CheckoutEvent[]
+  @@unique([organisationId,id])
+  @@index([organisationId,invoiceId,status])
+}
+model CheckoutEvent {
+  id String @id
+  organisationId String @db.Uuid
+  linkId String @db.Uuid
+  link CheckoutLink @relation(fields:[organisationId,linkId],references:[organisationId,id])
+  type String
+  outcome String
+  createdAt DateTime @default(now())
 }

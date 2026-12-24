@@ -34,13 +34,6 @@ test('OIDC, membership and invoice isolation', async (t) => {
     }
   });
   execFileSync('npm', ['run', 'db:deploy']);
-  app = await createApp();
-  const db = app.get(PrismaService);
-  const { privateKey, publicKey } = await generateKeyPair('RS256');
-  // Only replace key retrieval. The guard verifies real signatures and claims.
-  app.get(AuthGuard).jwks = async () => publicKey;
-  await app.listen(0, '127.0.0.1');
-  const url = await app.getUrl();
   const provision = (...args) =>
     JSON.parse(
       execFileSync(process.execPath, ['scripts/provision.cjs', ...args]),
@@ -48,6 +41,24 @@ test('OIDC, membership and invoice isolation', async (t) => {
   for (const name of ['A', 'B'])
     ids.push(provision('create', name, randomUUID(), 'INR').id);
   const [a, b] = ids;
+  const { StripeSandbox } = require('../dist/checkout');
+  process.env.STRIPE_TEST_ENABLED = 'false';
+  assert.throws(() => new StripeSandbox().enabled(a));
+  Object.assign(process.env, {
+    NODE_ENV: 'test',
+    STRIPE_TEST_ENABLED: 'true',
+    STRIPE_TEST_ORG_ID: a,
+    STRIPE_TEST_KEY: 'sk_test_' + randomUUID(),
+    STRIPE_TEST_WEBHOOK_SECRET: 'whsec_' + randomUUID(),
+    STRIPE_TEST_SUCCESS_URL: 'https://return.invalid/',
+  });
+  app = await createApp();
+  const db = app.get(PrismaService);
+  const { privateKey, publicKey } = await generateKeyPair('RS256');
+  // Only replace key retrieval. The guard verifies real signatures and claims.
+  app.get(AuthGuard).jwks = async () => publicKey;
+  await app.listen(0, '127.0.0.1');
+  const url = await app.getUrl();
   const subject = randomUUID();
   provision('add', a, subject, 'FINANCE');
   const sign = (aud) =>
@@ -287,6 +298,137 @@ test('OIDC, membership and invoice isolation', async (t) => {
       assert.equal((await request('reconciliation', 200)).length, 2);
     },
   );
+  await t.test('Stripe sandbox checkout and signed delivery', async () => {
+    const gateway = app.get(StripeSandbox);
+    const client = gateway.enabled(a);
+    const sessions = new Map();
+    client.checkout.sessions.create = async (options, { idempotencyKey }) => {
+      assert.equal(options.client_reference_id, idempotencyKey);
+      const session = {
+        id: 'cs_test_' + idempotencyKey,
+        url: 'https://checkout.invalid/' + idempotencyKey,
+        mode: options.mode,
+        client_reference_id: idempotencyKey,
+        livemode: false,
+        amount_total: options.line_items[0].price_data.unit_amount,
+        currency: options.line_items[0].price_data.currency,
+        payment_intent: 'pi_' + idempotencyKey,
+        payment_status: 'paid',
+      };
+      sessions.set(idempotencyKey, session);
+      return session;
+    };
+    const makeInvoice = async () =>
+      request('invoices', 201, { ...invoice, number: randomUUID() });
+    const inv = await makeInvoice();
+    const create = (invoiceId) => request('payment-links', 201, { invoiceId });
+    await request('payment-links', 503, { invoiceId: inv.id }, b);
+    await request('payment-links', 409, { invoiceId: row.id });
+    const link = await create(inv.id);
+    assert.equal((await create(inv.id)).id, link.id);
+    assert.equal(link.status, 'OPEN');
+    await request('payment-links/' + link.id, 404, undefined, b);
+    function eventFor(link, type = 'completed', overrides = {}) {
+      return {
+        id: 'evt_' + randomUUID(),
+        type: 'checkout.session.' + type,
+        livemode: false,
+        created: Math.floor(Date.now() / 1000),
+        data: { object: { ...sessions.get(link.id), ...overrides } },
+      };
+    }
+    async function deliver(
+      event,
+      expected = 200,
+      secret = process.env.STRIPE_TEST_WEBHOOK_SECRET,
+    ) {
+      const payload = JSON.stringify(event);
+      const signature = client.webhooks.generateTestHeaderString({
+        payload,
+        secret,
+      });
+      const response = await fetch(url + '/api/v1/webhooks/stripe', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'stripe-signature': signature,
+        },
+        body: payload,
+      });
+      const data = await response.json();
+      assert.equal(response.status, expected, JSON.stringify(data));
+      return data.status;
+    }
+    const paid = eventFor(link);
+    await deliver(paid, 401, 'whsec_wrong');
+    await deliver({ ...paid, livemode: true }, 401);
+    await deliver(
+      eventFor(link, 'completed', { client_reference_id: randomUUID() }),
+      409,
+    );
+    assert.deepEqual(await Promise.all([deliver(paid), deliver(paid)]), [
+      'PAID',
+      'PAID',
+    ]);
+    assert.equal(
+      await deliver(eventFor(link, 'async_payment_succeeded')),
+      'PAID',
+    );
+    assert.equal(
+      await deliver(
+        eventFor(link, 'async_payment_failed', { payment_status: 'unpaid' }),
+      ),
+      'PAID',
+    );
+    assert.equal((await request('invoices/' + inv.id, 200)).status, 'PAID');
+    assert.equal(
+      (await request('payments', 200)).filter(
+        (p) => p.provider === 'STRIPE_TEST',
+      ).length,
+      1,
+    );
+    const other = await makeInvoice();
+    const waiting = await create(other.id);
+    assert.equal(
+      await deliver(
+        eventFor(waiting, 'completed', { payment_status: 'unpaid' }),
+      ),
+      'PROCESSING',
+    );
+    assert.equal(
+      await deliver(
+        eventFor(waiting, 'async_payment_failed', { payment_status: 'unpaid' }),
+      ),
+      'FAILED',
+    );
+    const retry = await create(other.id);
+    assert.notEqual(retry.id, waiting.id);
+    const manual = await request('payments', 201, {
+      customerId: id,
+      externalId: 'bank-new',
+      amountMinor: '100',
+      receivedAt: '2026-01-01T12:00:00Z',
+    });
+    await request('allocations', 201, {
+      paymentId: manual.id,
+      requestId: randomUUID(),
+      items: [{ invoiceId: other.id, amountMinor: '100' }],
+    });
+    const stale = await request('payment-links/' + retry.id, 200);
+    assert.equal(stale.status, 'STALE');
+    assert.equal(stale.url, null);
+    assert.equal(await deliver(eventFor(retry)), 'REVIEW');
+    assert.equal(
+      (await request('invoices/' + other.id, 200)).outstandingMinor,
+      '12245',
+    );
+    assert.ok(
+      (await request('reconciliation', 200)).some(
+        (p) =>
+          p.externalId === 'pi_' + retry.id && p.unappliedMinor === '12345',
+      ),
+    );
+  });
   await db.membership.update({
     where: { organisationId_subject: { organisationId: a, subject } },
     data: { role: 'VIEWER' },
@@ -304,5 +446,6 @@ test('OIDC, membership and invoice isolation', async (t) => {
     requestId: randomUUID(),
     items: [{ invoiceId: row.id, amountMinor: '10' }],
   });
-  assert.equal((await request('invoices', 200)).length, 4);
+  await request('payment-links', 403, { invoiceId: row.id });
+  assert.equal((await request('invoices', 200)).length, 6);
 });

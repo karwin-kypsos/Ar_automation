@@ -1,3 +1,4 @@
+import { CheckoutController, StripeSandbox } from './checkout';
 import { PaymentsController } from './payments/payments.controller';
 import { Controller, Get, Module } from '@nestjs/common';
 import { PrismaService } from './prisma/prisma.service';
@@ -12,11 +13,12 @@ class HealthController {
 }
 @Module({
   controllers: [
+    CheckoutController,
     PaymentsController,
     HealthController,
     CustomersController,
     InvoicesController,
   ],
-  providers: [PrismaService, AuthGuard],
+  providers: [StripeSandbox, PrismaService, AuthGuard],
 })
 export class AppModule {}

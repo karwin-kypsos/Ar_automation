@@ -1,4 +1,4 @@
-# Krypsos AR — backend foundation (0.3.0)
+# Krypsos AR — backend foundation (0.4.0)
 
 Backend-only initial checkpoint, not a deployed or production-ready financial platform. The frontend and customer portal are the teammate's responsibility. This repository contains no frontend implementation.
 
@@ -13,7 +13,7 @@ Implemented in source:
 - Pure TypeScript domain tests
 - Versioned OpenAPI contract for the frontend
 
-Not implemented: organisation self-service onboarding, identity provider and membership provisioning UI, live payment gateway, signed payment webhooks, collection worker, email/WhatsApp, ERP integrations, disputes, AI, full e2e security and RLS. Do not use with live financial data.
+Not implemented: organisation self-service onboarding, identity provider and membership provisioning UI, live payment gateway, collection worker, email/WhatsApp, ERP integrations, disputes, AI, full e2e security and RLS. Do not use with live financial data.
 
 ## Local setup
 
@@ -55,7 +55,7 @@ curl http://localhost:3000/api/v1/customers \
   -H "Authorization: Bearer $ACCESS_TOKEN" -H "X-Organisation-Id: $ORG_ID"
 ```
 
-Next steps include sandbox provider integration. No live payments or notifications are enabled.
+The optional Stripe adapter supports test mode only. No live payments or notifications are enabled.
 
 ## Collections API (v0.2)
 
@@ -84,3 +84,15 @@ Example request bodies, with illustrative IDs:
 ```json
 {"paymentId":"00000000-0000-4000-8000-000000000002","requestId":"00000000-0000-4000-8000-000000000003","items":[{"invoiceId":"00000000-0000-4000-8000-000000000004","amountMinor":"3000"}]}
 ```
+
+## Stripe Checkout sandbox (v0.4)
+
+Disabled by default. Use a separate test database and a dedicated Stripe test account for one organisation. Test receipts **change invoice balances**. Never use this configuration with actual receivables. Production mode and live keys are rejected.
+
+1. Apply migrations. Set STRIPE_TEST_ORG_ID to the test organisation UUID and STRIPE_TEST_SUCCESS_URL to an existing HTTPS destination. Store an sk_test_ key in STRIPE_TEST_KEY and the endpoint signing secret in STRIPE_TEST_WEBHOOK_SECRET outside Git. Set STRIPE_TEST_ENABLED=true and restart.
+2. Register POST /api/v1/webhooks/stripe on a reachable HTTPS endpoint for checkout.session.completed, checkout.session.async_payment_succeeded, checkout.session.async_payment_failed and checkout.session.expired. Forward the original JSON bytes and Stripe-Signature. The redirect has no settlement authority.
+3. As ADMIN or FINANCE, POST /api/v1/payment-links with {"invoiceId":"<uuid>"}. The API uses the outstanding invoice balance, up to 99999999 minor units and subject to provider currency limits. Repeat the same request after a timeout. A pending reservation retains its provider idempotency key until expiry. A failed creation can require waiting for that reservation to expire.
+4. Use the returned hosted checkout URL with Stripe test data. GET /api/v1/payment-links/{id} shows link status. The API hides stale URLs, but previously distributed links can still accept sandbox payments until provider expiry (one hour). Failed or expired sessions allow a new checkout.
+5. Check GET /api/v1/payments and /api/v1/audit-logs. A paid session allocates only against an exact, still-issued balance. Otherwise the receipt stays unapplied in /api/v1/reconciliation and the link records REVIEW. Duplicate delivery has no additional financial effect. Unknown sessions are ignored. Failed or expired sessions do not create receipts.
+
+Automated tests use Stripe's signature generator and verifier with synthetic secrets, a stubbed session API and real PostgreSQL. They do not call Stripe. Verify hosted checkout, webhook delivery and failure flows separately in a configured provider sandbox before rollout.

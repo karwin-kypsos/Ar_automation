@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Krypsos AR API
-  version: 0.3.0
+  version: 0.4.0
   description: Initial backend API contract. Money amounts are decimal strings in minor units; dates are YYYY-MM-DD.
 servers:
   - url: /api/v1
@@ -330,6 +330,68 @@ paths:
             application/json:
               schema: {type: array, items: {$ref: '#/components/schemas/PaymentEvent'}}
         default: {description: Invalid query or insufficient access}
+  /payment-links:
+    post:
+      summary: Create or reuse a Stripe test checkout for an issued invoice (ADMIN or FINANCE)
+      parameters:
+        - $ref: '#/components/parameters/Organisation'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [invoiceId]
+              additionalProperties: false
+              properties:
+                invoiceId: {type: string, format: uuid}
+      responses:
+        '201':
+          description: Sandbox checkout
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Checkout'}
+        '409': {description: Invoice unavailable or earlier checkout still active}
+        '502': {description: Provider failure. Retry with the same invoice ID.}
+        '503': {description: Sandbox disabled for organisation}
+        default: {description: Invalid request or insufficient access}
+  /payment-links/{id}:
+    get:
+      summary: Check sandbox link status
+      parameters:
+        - $ref: '#/components/parameters/Organisation'
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Checkout and current URL if usable
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Checkout'}
+        '404': {description: Link unavailable}
+        default: {description: Invalid request or insufficient access}
+  /webhooks/stripe:
+    post:
+      summary: Accept signed test Checkout events with deduplication
+      security: []
+      parameters:
+        - {in: header, name: Stripe-Signature, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, description: Original Stripe event bytes}
+      responses:
+        '200':
+          description: Event processed or ignored
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string}
+        '401': {description: Invalid signature or unsupported live event}
+        '409': {description: Session or receipt data invalid}
+        '503': {description: Sandbox disabled or session persistence pending}
 security:
   - bearerAuth: []
 components:
@@ -347,6 +409,17 @@ components:
       required: true
       schema: {type: string, format: uuid}
   schemas:
+    Checkout:
+      type: object
+      required: [id, invoiceId, amountMinor, currency, expiresAt, status, url]
+      properties:
+        id: {type: string, format: uuid}
+        invoiceId: {type: string, format: uuid}
+        amountMinor: {type: string}
+        currency: {type: string}
+        expiresAt: {type: string, format: date-time}
+        status: {type: string, enum: [PENDING, OPEN, PROCESSING, FAILED, EXPIRED, STALE, PAID, REVIEW]}
+        url: {type: string, format: uri, nullable: true}
     CreateCustomer:
       type: object
       additionalProperties: false
@@ -472,7 +545,7 @@ components:
         action: {type: string, enum: [RECORDED, ALLOCATED]}
         details:
           oneOf:
-            - {type: object, description: Manual payment fields and derived currency}
+            - {type: object, description: Manual or sandbox receipt details}
             - {type: array, items: {$ref: '#/components/schemas/Line'}}
   responses:
     Payments:

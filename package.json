@@ -1,7 +1,7 @@
 {
   "name": "krypsos-ar-backend",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Backend-only AR automation foundation",
   "scripts": {
     "dev": "nest start --watch",
@@ -28,6 +28,7 @@
     "jose": "^5.10.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
+    "stripe": "^23.4.0",
     "swagger-ui-express": "^5.0.1",
     "yaml": "^2.9.1"
   },
