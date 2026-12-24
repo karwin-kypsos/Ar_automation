@@ -530,10 +530,145 @@ test('OIDC, membership and invoice isolation', async (t) => {
       assert.equal((await history()).length, 4);
     },
   );
+  await request('dashboard', 200);
+  await t.test(
+    'Dashboard, forecast, payment history and CSV exports',
+    async () => {
+      const get = (path, status = 200) => request(path, status, undefined, b);
+      const post = (path, body) => request(path, 201, body, b);
+      const empty = await get('dashboard');
+      assert.equal(empty.rows[0].dsoDays, null);
+      assert.equal(empty.rows[0].collectionPercent, null);
+      assert.equal(empty.rows[0].issuedMinor, '0');
+      await get('dashboard?days=0', 400);
+      await get('reports/cash-flow?days=367', 400);
+      const day = (offset) =>
+        new Date(Date.parse(empty.asOf) + offset * 86400000)
+          .toISOString()
+          .slice(0, 10);
+      const { id: customerId } = await post('customers', customer);
+      const issue = (amountMinor, due, issued = -1, path = 'invoices') =>
+        post(path, {
+          customerId,
+          number: randomUUID(),
+          amountMinor,
+          issuedOn: day(issued),
+          dueOn: day(due),
+        });
+      const older = await issue('5000', -2, -31);
+      const current = await issue('4000', 0);
+      const dispute = await issue('2000', 1);
+      await issue('3000', 30);
+      await issue('1000', -1);
+      await issue('500', 0, -1, 'invoices/drafts');
+      const voided = await issue('800', 0);
+      await request('invoices/' + voided.id + '/void', 200, {}, b);
+      const receipt = async (amountMinor, offset) =>
+        post('payments', {
+          customerId,
+          externalId: randomUUID(),
+          amountMinor,
+          receivedAt: day(offset) + 'T00:00:00Z',
+        });
+      const recent = await receipt('3500', -29);
+      const old = await receipt('500', -30);
+      await post('allocations', {
+        paymentId: recent.id,
+        requestId: randomUUID(),
+        items: [
+          { invoiceId: older.id, amountMinor: '1000' },
+          { invoiceId: current.id, amountMinor: '2000' },
+        ],
+      });
+      await post('allocations', {
+        paymentId: old.id,
+        requestId: randomUUID(),
+        items: [{ invoiceId: older.id, amountMinor: '500' }],
+      });
+      const expected = {
+        currency: 'INR',
+        issuedMinor: '15000',
+        allocatedMinor: '3500',
+        outstandingMinor: '11500',
+        overdueMinor: '4500',
+        overdueCount: 2,
+        windowSalesMinor: '10000',
+        windowAllocatedMinor: '2000',
+        windowReceiptsMinor: '3500',
+        unappliedMinor: '500',
+        dsoDays: '34.50',
+        collectionPercent: '20.00',
+      };
+      assert.deepEqual((await get('dashboard')).rows, [expected]);
+      assert.equal((await get('dashboard?days=1')).rows[0].dsoDays, null);
+      const history = 'customers/' + customerId + '/payments?limit=1';
+      assert.equal((await get(history))[0].id, recent.id);
+      assert.equal((await get(history + '&cursor=' + recent.id))[0].id, old.id);
+      await get(history + '&cursor=' + payment.id, 400);
+      await request(history, 404);
+      await request(
+        'collections/' + older.id,
+        200,
+        { ...settings, promisedOn: day(3) },
+        b,
+        token,
+        'PUT',
+      );
+      await request(
+        'collections/' + dispute.id,
+        200,
+        { ...settings, disputed: true },
+        b,
+        token,
+        'PUT',
+      );
+      const forecast = await get('reports/cash-flow');
+      assert.deepEqual(
+        forecast.rows.map((x) => [x.bucket, x.expectedOn, x.outstandingMinor]),
+        [
+          ['EXPECTED', day(0), '2000'],
+          ['EXPECTED', day(3), '3500'],
+          ['DISPUTED', null, '2000'],
+          ['LATER', null, '3000'],
+          ['PAST_DUE', null, '1000'],
+        ],
+      );
+      for (const name of ['dashboard', 'cash-flow']) {
+        const res = await fetch(url + '/api/v1/reports/' + name + '.csv', {
+          headers: { authorization: 'Bearer ' + token, 'x-organisation-id': b },
+        });
+        assert.equal(res.status, 200);
+        assert.match(res.headers.get('content-type'), /^text\/csv/);
+        const lines = (await res.text()).trim().split('\r\n');
+        assert.equal(lines.length, name === 'dashboard' ? 2 : 6);
+        assert.equal(
+          lines[1],
+          name === 'dashboard'
+            ? [empty.asOf, 30, ...Object.values(expected)].join(',')
+            : [empty.asOf, 30, 'INR', 'EXPECTED', day(0), 1, '2000'].join(','),
+        );
+      }
+      await db.payment.create({
+        data: {
+          organisationId: b,
+          customerId,
+          amountMinor: 9000000000000000n,
+          provider: 'test',
+          externalId: randomUUID(),
+          currency: 'USD',
+          receivedAt: new Date(),
+        },
+      });
+      const multi = await get('dashboard');
+      assert.deepEqual(multi.rows[0], expected);
+      assert.equal(multi.rows[1].unappliedMinor, '9000000000000000');
+    },
+  );
   await db.membership.update({
     where: { organisationId_subject: { organisationId: a, subject } },
     data: { role: 'VIEWER' },
   });
+  await request('dashboard', 200);
   await request('customers', 403, customer);
   await request('invoices', 403, invoice);
   await request('payments', 403, {

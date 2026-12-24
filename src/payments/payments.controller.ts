@@ -98,6 +98,41 @@ const include = { allocations: { orderBy: { invoiceId: 'asc' as const } } };
 @Controller()
 @UseGuards(AuthGuard)
 export class PaymentsController {
+  @Get('customers/:id/payments')
+  async history(
+    @Req() req: TenantRequest,
+    @Param('id', ParseUUIDPipe) customerId: string,
+    @Query() { cursor, limit }: List,
+  ) {
+    const { organisationId } = req.tenant;
+    const where = { organisationId, customerId };
+    const customer = await this.db.customer.findUnique({
+      where: { organisationId_id: { organisationId, id: customerId } },
+      select: { id: true },
+    });
+    if (!customer) throw new NotFoundException('Customer not found');
+    if (
+      cursor &&
+      !(await this.db.payment.findFirst({
+        where: { ...where, id: cursor },
+        select: { id: true },
+      }))
+    )
+      throw new BadRequestException('Invalid payment cursor');
+    const rows = await this.db.payment.findMany({
+      where,
+      include,
+      orderBy: [{ receivedAt: 'desc' }, { id: 'desc' }],
+      take: limit,
+      ...(cursor
+        ? {
+            cursor: { organisationId_id: { organisationId, id: cursor } },
+            skip: 1,
+          }
+        : {}),
+    });
+    return rows.map(serialize);
+  }
   constructor(private readonly db: PrismaService) {}
   @Post('payments')
   record(@Req() req: TenantRequest, @Body() dto: ManualPayment) {

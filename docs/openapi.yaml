@@ -1,8 +1,8 @@
 openapi: 3.0.3
 info:
   title: Krypsos AR API
-  version: 0.5.0
-  description: Initial backend API contract. Money amounts are decimal strings in minor units; dates are YYYY-MM-DD.
+  version: 0.6.0
+  description: Backend API contract. Money amounts are decimal strings in minor units; dates are YYYY-MM-DD.
 servers:
   - url: /api/v1
 paths:
@@ -438,6 +438,79 @@ paths:
             application/json:
               schema: {type: array, items: {$ref: '#/components/schemas/Reminder'}}
         default: {description: Invalid query or insufficient access}
+  /dashboard:
+    get:
+      summary: Current receivables and trailing UTC performance by currency
+      parameters:
+        - $ref: '#/components/parameters/Organisation'
+        - $ref: '#/components/parameters/Days'
+      responses:
+        '200':
+          description: Current receivables and trailing UTC performance by currency
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Dashboard'}
+        '400': {description: Invalid days}
+        '401': {description: Invalid or missing token}
+        '403': {description: No organisation access}
+  /reports/cash-flow:
+    get:
+      summary: Forward UTC cash schedule by currency and exception bucket
+      parameters:
+        - $ref: '#/components/parameters/Organisation'
+        - $ref: '#/components/parameters/Days'
+      responses:
+        '200':
+          description: Forward UTC cash schedule by currency and exception bucket
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Forecast'}
+        '400': {description: Invalid days}
+        '401': {description: Invalid or missing token}
+        '403': {description: No organisation access}
+  /reports/dashboard.csv:
+    get:
+      summary: Export the dashboard as CSV
+      parameters:
+        - $ref: '#/components/parameters/Organisation'
+        - $ref: '#/components/parameters/Days'
+      responses:
+        '200':
+          description: Export the dashboard as CSV
+          content:
+            text/csv:
+              schema: {type: string}
+        '400': {description: Invalid days}
+        '401': {description: Invalid or missing token}
+        '403': {description: No organisation access}
+  /reports/cash-flow.csv:
+    get:
+      summary: Export the forward schedule as CSV
+      parameters:
+        - $ref: '#/components/parameters/Organisation'
+        - $ref: '#/components/parameters/Days'
+      responses:
+        '200':
+          description: Export the forward schedule as CSV
+          content:
+            text/csv:
+              schema: {type: string}
+        '400': {description: Invalid days}
+        '401': {description: Invalid or missing token}
+        '403': {description: No organisation access}
+  /customers/{id}/payments:
+    get:
+      summary: Customer receipts with allocations ordered by receivedAt then ID descending
+      parameters:
+        - $ref: '#/components/parameters/Organisation'
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/After'
+      responses:
+        '200': {$ref: '#/components/responses/Payments'}
+        '400': {description: Invalid pagination or ID}
+        '404': {description: Customer unavailable}
+        default: {description: Insufficient access}
 security:
   - bearerAuth: []
 components:
@@ -447,6 +520,11 @@ components:
       scheme: bearer
       bearerFormat: JWT
   parameters:
+    Days:
+      name: days
+      in: query
+      description: Calendar days including today in UTC. Dashboard looks back and forecast looks forward.
+      schema: {type: integer, minimum: 1, maximum: 366, default: 30}
     PageLimit: {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 100}}
     After: {in: query, name: cursor, description: Last ID on previous page, schema: {type: string, format: uuid}}
     Organisation:
@@ -455,6 +533,47 @@ components:
       required: true
       schema: {type: string, format: uuid}
   schemas:
+    Dashboard:
+      type: object
+      required: [asOf, days, rows]
+      properties:
+        asOf: {type: string, format: date}
+        days: {type: integer}
+        rows:
+          type: array
+          items:
+            type: object
+            required: [currency, issuedMinor, allocatedMinor, outstandingMinor, overdueMinor, overdueCount, windowSalesMinor, windowAllocatedMinor, windowReceiptsMinor, unappliedMinor, dsoDays, collectionPercent]
+            properties:
+              currency: {type: string, description: ISO currency}
+              issuedMinor: {type: string, description: All issued invoices including fully paid}
+              allocatedMinor: {type: string, description: Total applied to issued invoices}
+              outstandingMinor: {type: string, description: Issued less allocated}
+              overdueMinor: {type: string, description: Outstanding due before today}
+              overdueCount: {type: integer, description: Outstanding invoices due before today}
+              windowSalesMinor: {type: string, description: Invoices issued within the window}
+              windowAllocatedMinor: {type: string, description: Current allocations to invoices issued in the window}
+              windowReceiptsMinor: {type: string, description: Receipts dated within the window including unapplied cash}
+              unappliedMinor: {type: string, description: All receipts less all allocations}
+              dsoDays: {type: string, nullable: true, description: Outstanding times days divided by window sales. Null without sales.}
+              collectionPercent: {type: string, nullable: true, description: Window allocations divided by window sales times 100. Null without sales.}
+    Forecast:
+      type: object
+      required: [asOf, days, rows]
+      properties:
+        asOf: {type: string, format: date}
+        days: {type: integer}
+        rows:
+          type: array
+          items:
+            type: object
+            required: [currency, bucket, expectedOn, invoiceCount, outstandingMinor]
+            properties:
+              currency: {type: string, description: ISO currency}
+              bucket: {type: string, enum: [EXPECTED, PAST_DUE, DISPUTED, LATER], description: Only EXPECTED contributes to forecast cash}
+              expectedOn: {type: string, nullable: true, format: date, description: UTC promise date or invoice due date for EXPECTED rows only}
+              invoiceCount: {type: integer, description: Count of open invoices}
+              outstandingMinor: {type: string, description: Current outstanding for this group}
     CollectionSettings:
       type: object
       required: [channel, disputed, promisedOn]

@@ -83,6 +83,7 @@ model Payment {
   @@unique([organisationId, id])
   @@unique([organisationId, provider, externalId])
   @@index([organisationId, receivedAt])
+  @@index([organisationId, customerId, receivedAt, id], map: "payment_customer_history")
 }
 model PaymentAllocation {
   id             String @id @default(uuid()) @db.Uuid

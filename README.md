@@ -1,4 +1,4 @@
-# Krypsos AR — backend foundation (0.5.0)
+# Krypsos AR — backend foundation (0.6.0)
 
 Backend-only initial checkpoint, not a deployed or production-ready financial platform. The frontend and customer portal are the teammate's responsibility. This repository contains no frontend implementation.
 
@@ -115,3 +115,13 @@ Example PUT body:
 REMINDER_DAYS defaults to -3,0,3,7 relative to the UTC due date. Values from -365 through 14 are supported. At 15 and 30 days overdue the worker queues finance and management reviews respectively. Only the most recent eligible milestone runs after downtime or a hold. Each invoice can produce one successful entry per offset. A resumed case can retry a suppressed entry. Settled, disputed, paused, future-issued and void invoices are checked again before rendering. Promises cover the full outstanding balance. Their status reflects the current balance and date, without historical timeliness scoring.
 
 Rendering failures retry after 1, 5 and 25 minutes before becoming FAILED. PREVIEWED means a local payload was created. ESCALATED means an internal entry was recorded. Neither is a delivery receipt.
+
+## Reporting (v0.6)
+
+All roles can read these endpoints under /api/v1 with a verified token and organisation header. Amounts are decimal strings in minor units. Each currency has separate totals. Reports reflect current records and exclude drafts and voids. No exchange rates are applied.
+
+- GET /dashboard?days=30 returns the current balance of issued invoices, amounts applied, overdue totals and unapplied receipts. An outstanding invoice becomes overdue the UTC day after its due date. GET /invoices/ageing provides the detailed buckets.
+- A 30-day dashboard window includes today and the previous 29 UTC dates. Window sales use invoice issue dates. Collection percent is the share of those sales currently allocated, multiplied by 100. Window receipts use payment receipt dates regardless of allocation. DSO in days is current outstanding divided by window sales times the window length. Both ratios are decimal strings rounded to two places or null when sales are zero.
+- GET /reports/cash-flow?days=30 groups current unpaid balances by promised date, falling back to due date. Sum only EXPECTED rows for scheduled receipts from today through day 29. DISPUTED takes precedence. PAST_DUE and LATER hold dates outside the window. This schedule assumes full payment on the target date and does not model default risk.
+- GET /reports/dashboard.csv and GET /reports/cash-flow.csv accept the same days parameter (1–366, default 30). CSV includes the UTC date and window length. Null values are blank.
+- GET /customers/{id}/payments?limit=100 lists receipts newest first with allocations. Continue with the last payment ID as cursor. Only IDs belonging to that customer in the selected organisation are accepted.
