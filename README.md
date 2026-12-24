@@ -1,4 +1,4 @@
-# Krypsos AR — backend foundation (0.1.0)
+# Krypsos AR — backend foundation (0.2.0)
 
 Backend-only initial checkpoint, not a deployed or production-ready financial platform. The frontend and customer portal are the teammate's responsibility. This repository contains no frontend implementation.
 
@@ -13,7 +13,7 @@ Implemented in source:
 - Pure TypeScript domain tests
 - Versioned OpenAPI contract for the frontend
 
-Not implemented: organisation self-service onboarding, identity provider and membership provisioning UI, live payment gateway, actual payment allocation writes, signed payment webhooks, collection worker, email/WhatsApp, ERP integrations, disputes, audit records, AI, pagination, full e2e security and RLS. Do not use with live financial data.
+Not implemented: organisation self-service onboarding, identity provider and membership provisioning UI, live payment gateway, actual payment allocation writes, signed payment webhooks, collection worker, email/WhatsApp, ERP integrations, disputes, audit records, AI, full e2e security and RLS. Do not use with live financial data.
 
 ## Local setup
 
@@ -32,7 +32,7 @@ API base: `http://localhost:3000/api/v1`. `GET /health` under this base is publi
 
 ## API for the frontend
 
-See [docs/openapi.yaml](docs/openapi.yaml). Amounts like ₹2,00,000 are `"20000000"` minor units. The frontend must not submit balance, tenant ownership, currency, or calculated invoice status; the backend derives those. The initial list endpoints return a maximum of 100 records and do not yet support pagination.
+See [docs/openapi.yaml](docs/openapi.yaml). Amounts like ₹2,00,000 are `"20000000"` minor units. The frontend must not submit balance, tenant ownership, currency, or calculated invoice status; the backend derives those.
 
 ## Provisioning
 
@@ -55,4 +55,14 @@ curl http://localhost:3000/api/v1/customers \
   -H "Authorization: Bearer $ACCESS_TOKEN" -H "X-Organisation-Id: $ORG_ID"
 ```
 
-Next steps include pagination, invoice workflows and transactional, audited payment allocation. No live payments or notifications are enabled.
+Next steps include transactional, audited payment allocation. No live payments or notifications are enabled.
+
+## Collections API (v0.2)
+
+All routes below use the existing /api/v1 prefix. Writes require ADMIN or FINANCE.
+
+- GET /customers and /invoices return newest first. Pass limit (1–100) and cursor (last ID) with the same filters until a short or empty page. Use q for literal case-insensitive customer name/email or invoice number search. Invoice filters include customerId and state (DRAFT, ISSUED, VOID). State differs from computed payment status.
+- GET /customers/{id} and /invoices/{id} return individual records. PUT /customers/{id} replaces both name and email.
+- POST /invoices issues immediately. POST /invoices/drafts takes the same fields and reserves the number. POST /invoices/{id}/issue issues a draft. POST /invoices/{id}/void accepts unallocated drafts and issued invoices only.
+- GET /invoices/ageing returns nonempty buckets per currency. CURRENT includes amounts due today or later. Past-due buckets use UTC days and exclude settled invoices, drafts and voids.
+- POST /customers/import or /invoices/import accepts JSON with a csv string (up to 100 records, 80000 characters, 100 KiB request). Exact headers are name,email and customerId,number,amountMinor,issuedOn,dueOn respectively. Invoice imports issue immediately. Each batch succeeds or fails as a whole. Customer imports create new rows on every submission.

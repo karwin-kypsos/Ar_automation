@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Krypsos AR API
-  version: 0.1.0
+  version: 0.2.0
   description: Initial backend API contract. Money amounts are decimal strings in minor units; dates are YYYY-MM-DD.
 servers:
   - url: /api/v1
@@ -24,6 +24,10 @@ paths:
       - $ref: '#/components/parameters/Organisation'
     get:
       summary: List up to 100 customers for the selected organisation
+      parameters:
+        - {in: query, name: q, description: Case insensitive search by name or email, schema: {type: string, minLength: 1, maxLength: 160}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 100}}
+        - {in: query, name: cursor, description: Last ID of previous page, schema: {type: string, format: uuid}}
       responses:
         '200':
           description: Customer list
@@ -53,6 +57,12 @@ paths:
       - $ref: '#/components/parameters/Organisation'
     get:
       summary: List up to 100 invoices with computed balances
+      parameters:
+        - {in: query, name: q, description: Case insensitive search by number, schema: {type: string, minLength: 1, maxLength: 160}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 100}}
+        - {in: query, name: cursor, description: Last ID of previous page, schema: {type: string, format: uuid}}
+        - {in: query, name: customerId, schema: {type: string, format: uuid}}
+        - {in: query, name: state, schema: {type: string, enum: [DRAFT, ISSUED, VOID]}}
       responses:
         '200':
           description: Invoice list
@@ -79,6 +89,171 @@ paths:
         '403': {description: Insufficient role or organisation access}
         '404': {description: Customer not found in organisation}
         '409': {description: Invoice number already exists}
+  /customers/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Organisation'
+      - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+    get:
+      summary: Read customer
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Customer'}
+        '400': {description: Invalid input}
+        '401': {description: Invalid or missing token}
+        '403': {description: Insufficient permissions}
+        '404': {description: Record unavailable in selected organisation}
+        '409': {description: Duplicate invoice number or invalid transition}
+    put:
+      summary: Replace customer name and email
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateCustomer'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Customer'}
+        '400': {description: Invalid input}
+        '401': {description: Invalid or missing token}
+        '403': {description: Insufficient permissions}
+        '404': {description: Record unavailable in selected organisation}
+        '409': {description: Duplicate invoice number or invalid transition}
+  /customers/import:
+    parameters:
+      - $ref: '#/components/parameters/Organisation'
+    post:
+      summary: Import customers with header name,email
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Csv'}
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Count'}
+        '400': {description: Invalid input}
+        '401': {description: Invalid or missing token}
+        '403': {description: Insufficient permissions}
+        '404': {description: Record unavailable in selected organisation}
+        '409': {description: Duplicate invoice number or invalid transition}
+  /invoices/import:
+    parameters:
+      - $ref: '#/components/parameters/Organisation'
+    post:
+      summary: Import issued invoices with header customerId,number,amountMinor,issuedOn,dueOn
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Csv'}
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Count'}
+        '400': {description: Invalid input}
+        '401': {description: Invalid or missing token}
+        '403': {description: Insufficient permissions}
+        '404': {description: Record unavailable in selected organisation}
+        '409': {description: Duplicate invoice number or invalid transition}
+  /invoices/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Organisation'
+      - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+    get:
+      summary: Read invoice
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Invoice'}
+        '400': {description: Invalid input}
+        '401': {description: Invalid or missing token}
+        '403': {description: Insufficient permissions}
+        '404': {description: Record unavailable in selected organisation}
+        '409': {description: Duplicate invoice number or invalid transition}
+  /invoices/drafts:
+    parameters:
+      - $ref: '#/components/parameters/Organisation'
+    post:
+      summary: Reserve number and create draft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/IssueInvoice'}
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Invoice'}
+        '400': {description: Invalid input}
+        '401': {description: Invalid or missing token}
+        '403': {description: Insufficient permissions}
+        '404': {description: Record unavailable in selected organisation}
+        '409': {description: Duplicate invoice number or invalid transition}
+  /invoices/{id}/issue:
+    parameters:
+      - $ref: '#/components/parameters/Organisation'
+      - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+    post:
+      summary: Issue a draft
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Invoice'}
+        '400': {description: Invalid input}
+        '401': {description: Invalid or missing token}
+        '403': {description: Insufficient permissions}
+        '404': {description: Record unavailable in selected organisation}
+        '409': {description: Duplicate invoice number or invalid transition}
+  /invoices/{id}/void:
+    parameters:
+      - $ref: '#/components/parameters/Organisation'
+      - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+    post:
+      summary: Void an unallocated draft or issued invoice
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Invoice'}
+        '400': {description: Invalid input}
+        '401': {description: Invalid or missing token}
+        '403': {description: Insufficient permissions}
+        '404': {description: Record unavailable in selected organisation}
+        '409': {description: Duplicate invoice number or invalid transition}
+  /invoices/ageing:
+    parameters:
+      - $ref: '#/components/parameters/Organisation'
+    get:
+      summary: Outstanding issued balances by currency and days past due in UTC
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Ageing'}
+        '400': {description: Invalid input}
+        '401': {description: Invalid or missing token}
+        '403': {description: Insufficient permissions}
+        '404': {description: Record unavailable in selected organisation}
+        '409': {description: Duplicate invoice number or invalid transition}
 security:
   - bearerAuth: []
 components:
@@ -138,3 +313,28 @@ components:
         allocatedMinor: {type: string, example: '0'}
         outstandingMinor: {type: string, example: '20000000'}
         status: {type: string, enum: [DRAFT, VOID, PAID, OVERDUE, PARTIALLY_PAID, OPEN]}
+    Csv:
+      type: object
+      required: [csv]
+      additionalProperties: false
+      properties:
+        csv: {type: string, maxLength: 80000, description: Header followed by 1 to 100 records. Atomic import.}
+    Count:
+      type: object
+      required: [count]
+      properties:
+        count: {type: integer}
+    Ageing:
+      type: object
+      required: [asOf, rows]
+      properties:
+        asOf: {type: string, format: date}
+        rows:
+          type: array
+          items:
+            type: object
+            required: [currency, bucket, outstandingMinor]
+            properties:
+              currency: {type: string}
+              bucket: {type: string, enum: [CURRENT, '1-30', '31-60', '61-90', '91+']}
+              outstandingMinor: {type: string}

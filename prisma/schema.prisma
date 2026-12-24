@@ -43,7 +43,7 @@ model Customer {
   invoices       Invoice[]
   payments       Payment[]
   @@unique([organisationId, id])
-  @@index([organisationId, createdAt])
+  @@index([organisationId, createdAt, id])
 }
 model Invoice {
   id             String       @id @default(uuid()) @db.Uuid
@@ -62,6 +62,8 @@ model Invoice {
   @@unique([organisationId, id])
   @@unique([organisationId, number])
   @@index([organisationId, dueOn, state])
+  @@index([organisationId, createdAt, id])
+  @@index([organisationId, customerId])
 }
 model Payment {
   id             String       @id @default(uuid()) @db.Uuid
