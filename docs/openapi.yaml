@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Krypsos AR API
-  version: 0.6.0
+  version: 0.7.0
   description: Backend API contract. Money amounts are decimal strings in minor units; dates are YYYY-MM-DD.
 servers:
   - url: /api/v1
@@ -511,6 +511,98 @@ paths:
         '400': {description: Invalid pagination or ID}
         '404': {description: Customer unavailable}
         default: {description: Insufficient access}
+  /ai/customers/{id}/risk:
+    get:
+      summary: Estimate customer lateness and median settlement delay
+      description: Most recent 100 issued, undisputed invoices due before today. The last observation day is yesterday UTC. Fewer than five cases yields null estimates.
+      parameters:
+        - $ref: '#/components/parameters/Organisation'
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Read-only advisory result
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CustomerRisk'}
+        '400': {description: Invalid or unsupported request}
+        '401': {description: Invalid or missing token}
+        '403': {description: No organisation access}
+        '404': {description: Record or collection case unavailable}
+  /ai/priorities:
+    get:
+      summary: Rank up to 50 eligible overdue invoices
+      description: Enrolled invoices with broken promises come first, then longest overdue. Disputed, paused, settled and actively promised invoices are omitted.
+      parameters:
+        - $ref: '#/components/parameters/Organisation'
+      responses:
+        '200':
+          description: Read-only advisory result
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PriorityList'}
+        '400': {description: Invalid or unsupported request}
+        '401': {description: Invalid or missing token}
+        '403': {description: No organisation access}
+  /ai/invoices/{id}/reminder-draft:
+    get:
+      summary: Prepare a plain-text reminder for review
+      description: Returns a personalized template for an enrolled invoice. Does not save, queue or send the draft. Render as plain text.
+      parameters:
+        - $ref: '#/components/parameters/Organisation'
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Read-only advisory result
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReminderDraft'}
+        '400': {description: Invalid or unsupported request}
+        '401': {description: Invalid or missing token}
+        '403': {description: No organisation access}
+        '404': {description: Record or collection case unavailable}
+        '409': {description: Invoice ineligible or collection on hold}
+  /ai/payments/{id}/matches:
+    get:
+      summary: Suggest up to five alternative invoice matches
+      description: Each proposal assumes the full payment remainder is available. Review individually. Exact matches rank before oldest due date. Disputed invoices are excluded.
+      parameters:
+        - $ref: '#/components/parameters/Organisation'
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Read-only advisory result
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentMatches'}
+        '400': {description: Invalid or unsupported request}
+        '401': {description: Invalid or missing token}
+        '403': {description: No organisation access}
+        '404': {description: Record or collection case unavailable}
+  /ai/ask:
+    post:
+      summary: Answer a supported English dashboard question
+      description: One metric per question. Windowed metrics accept the last 1 to 366 days and default to 30. Current totals reject date ranges. Unknown intents return 400.
+      parameters:
+        - $ref: '#/components/parameters/Organisation'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [question]
+              properties:
+                question: {type: string, minLength: 1, maxLength: 180, example: 'How much did we receive in the last 7 days?'}
+      responses:
+        '200':
+          description: Read-only advisory result
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MetricAnswer'}
+        '400': {description: Invalid or unsupported request}
+        '401': {description: Invalid or missing token}
+        '403': {description: No organisation access}
 security:
   - bearerAuth: []
 components:
@@ -533,6 +625,83 @@ components:
       required: true
       schema: {type: string, format: uuid}
   schemas:
+    CustomerRisk:
+      type: object
+      required: [asOf, customerId, sampleSize, stillOpen, lateCount, lateRiskPercent, medianDelayDays]
+      properties:
+        asOf: {type: string, format: date}
+        customerId: {type: string, format: uuid}
+        sampleSize: {type: integer, maximum: 100}
+        stillOpen: {type: integer}
+        lateCount: {type: integer}
+        lateRiskPercent: {type: integer, minimum: 0, maximum: 100, nullable: true, description: Historical share unpaid at the end of the due date}
+        medianDelayDays: {type: integer, minimum: 0, nullable: true, description: Kaplan-Meier median days past due. Null if insufficient data or median not reached.}
+    PriorityList:
+      type: object
+      required: [asOf, rows]
+      properties:
+        asOf: {type: string, format: date}
+        rows:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            required: [invoiceId, customerId, outstandingMinor, currency, daysOverdue, brokenPromise]
+            properties:
+              invoiceId: {type: string, format: uuid}
+              customerId: {type: string, format: uuid}
+              outstandingMinor: {type: string}
+              currency: {type: string}
+              daysOverdue: {type: integer}
+              brokenPromise: {type: boolean}
+    ReminderDraft:
+      type: object
+      required: [invoiceId, channel, subject, text, currency, outstandingMinor]
+      properties:
+        invoiceId: {type: string, format: uuid}
+        channel: {type: string, enum: [EMAIL, WHATSAPP]}
+        subject: {type: string, nullable: true}
+        text: {type: string}
+        currency: {type: string}
+        outstandingMinor: {type: string}
+    PaymentMatches:
+      type: object
+      required: [paymentId, currency, unappliedMinor, alternatives]
+      properties:
+        paymentId: {type: string, format: uuid}
+        currency: {type: string}
+        unappliedMinor: {type: string}
+        alternatives:
+          type: array
+          maxItems: 5
+          items:
+            type: object
+            required: [invoiceId, number, outstandingMinor, suggestedMinor, exact]
+            properties:
+              invoiceId: {type: string, format: uuid}
+              number: {type: string}
+              outstandingMinor: {type: string}
+              suggestedMinor: {type: string}
+              exact: {type: boolean}
+    MetricAnswer:
+      type: object
+      required: [asOf, metric, days, rows]
+      properties:
+        asOf: {type: string, format: date}
+        metric: {type: string, enum: [outstandingMinor, overdueMinor, overdueCount, unappliedMinor, windowReceiptsMinor, windowSalesMinor, dsoDays, collectionPercent]}
+        days: {type: integer, nullable: true}
+        rows:
+          type: array
+          items:
+            type: object
+            required: [currency, value]
+            properties:
+              currency: {type: string}
+              value:
+                description: Dashboard value. Overdue count is an integer. Monetary amounts are strings. Ratios can be null.
+                oneOf:
+                  - {type: string, nullable: true}
+                  - {type: integer}
     Dashboard:
       type: object
       required: [asOf, days, rows]

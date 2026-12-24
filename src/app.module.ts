@@ -1,3 +1,4 @@
+import { AdviceController } from './advice/controller';
 import { ReportsController } from './reports.controller';
 import { CollectionsController } from './reminders/controller';
 import { CheckoutController, StripeSandbox } from './checkout';
@@ -15,6 +16,7 @@ class HealthController {
 }
 @Module({
   controllers: [
+    AdviceController,
     ReportsController,
     CollectionsController,
     CheckoutController,

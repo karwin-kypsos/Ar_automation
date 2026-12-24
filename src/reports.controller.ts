@@ -58,17 +58,14 @@ function balances(org: string) {
  GROUP BY i.id`;
 }
 
-@Controller()
-@UseGuards(AuthGuard)
-export class ReportsController {
-  constructor(private db: PrismaService) {}
-  @Header('Cache-Control', 'private, no-store')
-  @Get('dashboard')
-  async dashboard(@Req() req: TenantRequest, @Query() { days }: WindowQuery) {
-    const org = req.tenant.organisationId;
-    const asOf = new Date().toISOString().slice(0, 10);
-    // Aggregate invoice and payment legs independently to avoid counting split receipts twice.
-    const rows = await this.db.$queryRaw<ReportRow<typeof summaryFields>[]>`
+export async function dashboardData(
+  db: Prisma.TransactionClient,
+  org: string,
+  days: number,
+) {
+  const asOf = new Date().toISOString().slice(0, 10);
+  // Aggregate invoice and payment legs independently to avoid counting split receipts twice.
+  const rows = await db.$queryRaw<ReportRow<typeof summaryFields>[]>`
  WITH period AS (SELECT ${asOf}::date AS today, ${asOf}::date-(${days}::int-1) AS start),
  balances AS (${balances(org)}),
  ar AS (
@@ -97,7 +94,18 @@ export class ReportsController {
  round(outstanding*${days}::numeric/nullif(sales,0),2)::text AS "dsoDays",
  round(collected*100/nullif(sales,0),2)::text AS "collectionPercent"
  FROM currencies LEFT JOIN ar USING(currency) LEFT JOIN cash USING(currency) ORDER BY currency`;
-    return { asOf, days, rows };
+  return { asOf, days, rows };
+}
+
+@Controller()
+@UseGuards(AuthGuard)
+export class ReportsController {
+  constructor(private db: PrismaService) {}
+  @Header('Cache-Control', 'private, no-store')
+  @Get('dashboard')
+  async dashboard(@Req() req: TenantRequest, @Query() { days }: WindowQuery) {
+    const org = req.tenant.organisationId;
+    return dashboardData(this.db, org, days);
   }
   @Header('Cache-Control', 'private, no-store')
   @Get('reports/cash-flow')

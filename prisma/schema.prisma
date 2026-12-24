@@ -66,6 +66,7 @@ model Invoice {
   @@index([organisationId, dueOn, state])
   @@index([organisationId, createdAt, id])
   @@index([organisationId, customerId])
+  @@index([organisationId, customerId, state, dueOn], map: "invoice_customer_outcomes")
 }
 model Payment {
   events PaymentEvent[]

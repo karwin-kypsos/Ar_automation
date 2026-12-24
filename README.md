@@ -1,4 +1,4 @@
-# Krypsos AR — backend foundation (0.6.0)
+# Krypsos AR — backend foundation (0.7.0)
 
 Backend-only initial checkpoint, not a deployed or production-ready financial platform. The frontend and customer portal are the teammate's responsibility. This repository contains no frontend implementation.
 
@@ -13,7 +13,7 @@ Implemented in source:
 - Pure TypeScript domain tests
 - Versioned OpenAPI contract for the frontend
 
-Not implemented: organisation self-service onboarding, identity provider and membership provisioning UI, live payment gateway, live email/WhatsApp, ERP integrations, dispute resolution, AI, full e2e security and RLS. Do not use with live financial data.
+Not implemented: organisation self-service onboarding, identity provider and membership provisioning UI, live payment gateway, live email/WhatsApp, ERP integrations, dispute resolution, external AI providers, full e2e security and RLS. Do not use with live financial data.
 
 ## Local setup
 
@@ -125,3 +125,20 @@ All roles can read these endpoints under /api/v1 with a verified token and organ
 - GET /reports/cash-flow?days=30 groups current unpaid balances by promised date, falling back to due date. Sum only EXPECTED rows for scheduled receipts from today through day 29. DISPUTED takes precedence. PAST_DUE and LATER hold dates outside the window. This schedule assumes full payment on the target date and does not model default risk.
 - GET /reports/dashboard.csv and GET /reports/cash-flow.csv accept the same days parameter (1–366, default 30). CSV includes the UTC date and window length. Null values are blank.
 - GET /customers/{id}/payments?limit=100 lists receipts newest first with allocations. Continue with the last payment ID as cursor. Only IDs belonging to that customer in the selected organisation are accepted.
+
+## Local advisory API (v0.7)
+
+The /api/v1/ai routes use PostgreSQL read-only transactions and the existing organisation and role checks. No model provider, network request or new credential is needed for analysis. Outputs are suggestions for human review. No route changes balances, enqueues notifications or sends messages.
+
+- GET /ai/customers/{id}/risk uses up to 100 recent undisputed issued invoices due before today UTC. The late percentage is the observed fraction outstanding at the end of their due date. The Kaplan-Meier estimate of median delay uses the final allocated receipt date for settled invoices, with early payments counted as zero days. Unsettled invoices are observed through yesterday. These estimates use receipt dates from current allocations because the ledger does not reconstruct past allocation states. Both estimates are null below five observations. The median also remains null when fewer than half are estimated to have settled. This is a historical baseline, with no validation yet against future outcomes.
+- GET /ai/priorities returns up to 50 enrolled overdue invoices, broken promises first and then longest overdue. Disputes, active promises and pauses suppress follow-up. Amounts stay in their original currencies.
+- GET /ai/invoices/{id}/reminder-draft prepares a plain-text template from customer name, invoice number, outstanding amount, due date and promise status. Treat all text as untrusted plain text. Review before use. Held cases return 409 and invoices without enrollment return 404.
+- GET /ai/payments/{id}/matches returns up to five same-customer, same-currency alternatives for unapplied funds. Exact amounts rank first, then oldest due date. Only issued, non-disputed open invoices with issue dates through today qualify. Each suggestion is independent. Do not add them together. Use the existing allocation endpoint only after a person has checked the match.
+- POST /ai/ask accepts a JSON body such as `{"question":"How much did we receive in the last 7 days?"}`. The English parser selects one existing dashboard metric. It never executes user-supplied SQL. Results are per currency with the same units and null behavior as /dashboard. Unsupported questions return 400.
+
+| Current totals | Trailing window (default 30 days) |
+| --- | --- |
+| How much is outstanding? | How much did we receive in the last 7 days? |
+| How much is overdue? | Sales for the past 90 days |
+| How many invoices are overdue? | What is our collection rate? |
+| Show me unapplied cash | What is the DSO over the last 15 days? |
