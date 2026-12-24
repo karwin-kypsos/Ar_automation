@@ -1,0 +1,10 @@
+**
+!package.json
+!package-lock.json
+!tsconfig.json
+!src/
+!src/**
+!prisma/
+!prisma/**
+!docs/
+!docs/openapi.yaml

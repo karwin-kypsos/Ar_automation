@@ -29,6 +29,10 @@ async function run() {
   }
 }
 run().catch((e) => {
-  console.error(e.message);
+  console.error(
+    process.env.NODE_ENV === 'production'
+      ? JSON.stringify({ event: 'reminder_worker_failed' })
+      : e.message,
+  );
   process.exitCode = 1;
 });

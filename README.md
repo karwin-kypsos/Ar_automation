@@ -1,6 +1,6 @@
-# Krypsos AR — backend foundation (0.7.0)
+# Krypsos AR — backend foundation (0.8.0)
 
-Backend-only initial checkpoint, not a deployed or production-ready financial platform. The frontend and customer portal are the teammate's responsibility. This repository contains no frontend implementation.
+Backend release candidate for isolated testing. See the [deployment and recovery runbook](docs/operations.md) before rollout. The frontend and customer portal are the teammate's responsibility. This repository contains no frontend implementation.
 
 ## Scope
 
@@ -47,7 +47,7 @@ npm run provision -- add "$ORG_ID" "$FINANCE_SUBJECT" FINANCE
 
 With a dedicated test DATABASE_URL, run `npm run db:deploy`, `npm run build`, `npm test` and `npm run test:integration`. The API test creates a disposable schema (requires CREATE on the test database) and temporary organisations, verifies signed tokens using a test key instead of remote key discovery, and removes its fixtures. CI uses PostgreSQL 16. Test the actual issuer separately before deployment.
 
-Swagger UI at http://localhost:3000/docs/ serves the versioned API contract. With the server running and an access token from your issuer:
+In development, Swagger UI at http://localhost:3000/docs/ serves the versioned API contract. With the server running and an access token from your issuer:
 
 ```sh
 curl http://localhost:3000/api/v1/health
@@ -142,3 +142,7 @@ The /api/v1/ai routes use PostgreSQL read-only transactions and the existing org
 | How much is overdue? | Sales for the past 90 days |
 | How many invoices are overdue? | What is our collection rate? |
 | Show me unapplied cash | What is the DSO over the last 15 days? |
+
+## Operations (v0.8)
+
+See [operations](docs/operations.md) for deployment images, separate database roles, monitoring, backup and restore commands, and outstanding release checks. Use `npm run test:load` on a dedicated test database for an authenticated dashboard smoke test. The server and reminder worker are separate processes. Neither is deployed by pushing to GitHub.

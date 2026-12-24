@@ -8,6 +8,8 @@ const { AuthGuard } = require('../dist/auth/auth.guard');
 const { PrismaService } = require('../dist/prisma/prisma.service');
 
 test('OIDC, membership and invoice isolation', async (t) => {
+  process.env.RATE_LIMIT_PER_MINUTE = '1000';
+  delete process.env.METRICS_TOKEN;
   const issuer = 'https://issuer.invalid',
     audience = 'ar-test';
   Object.assign(process.env, {
@@ -799,4 +801,111 @@ test('OIDC, membership and invoice isolation', async (t) => {
   await request('payment-links', 403, { invoiceId: row.id });
   await request('collections/' + row.id, 403, settings, a, token, 'PUT');
   assert.equal((await request('invoices', 200)).length, 8);
+  await t.test('Production HTTP controls and safe telemetry', async () => {
+    const previous = { ...process.env };
+    const secret = randomUUID();
+    const logs = [];
+    const original = console.log;
+    let prod;
+    try {
+      Object.assign(process.env, {
+        NODE_ENV: 'production',
+        STRIPE_TEST_ENABLED: 'false',
+        RATE_LIMIT_PER_MINUTE: '6',
+        METRICS_TOKEN: secret,
+        CORS_ORIGINS: 'https://client.invalid',
+        TRUSTED_PROXY_CIDRS: '',
+      });
+      console.log = (line) => logs.push(line);
+      prod = await createApp();
+      await prod.listen(0, '127.0.0.1');
+      const root = await prod.getUrl();
+      const call = (path, headers = {}) =>
+        fetch(root + '/api/v1/' + path, { headers });
+      const live = await call('health');
+      assert.equal(live.status, 200);
+      assert.equal(live.headers.get('x-content-type-options'), 'nosniff');
+      assert.equal(live.headers.get('x-powered-by'), null);
+      assert.ok(live.headers.get('x-request-id'));
+      assert.equal((await call('ready')).status, 200);
+      const productionDb = prod.get(PrismaService);
+      const raw = productionDb.$queryRaw;
+      productionDb.$queryRaw = async () => {
+        throw Error('private-' + secret);
+      };
+      const down = await call('ready');
+      assert.equal(down.status, 503);
+      assert.ok(!(await down.text()).includes(secret));
+      productionDb.$queryRaw = raw;
+      assert.equal((await fetch(root + '/docs/')).status, 404);
+      assert.equal((await call('metrics')).status, 401);
+      const metrics = await call('metrics', {
+        authorization: 'Bearer ' + secret,
+      });
+      assert.equal(metrics.status, 200);
+      assert.equal((await metrics.json()).serverErrors, 1);
+      const blocked = await call('customers?name=' + secret, {
+        origin: 'https://untrusted.invalid',
+      });
+      assert.equal(blocked.headers.get('access-control-allow-origin'), null);
+      const allowed = await call('customers', {
+        origin: 'https://client.invalid',
+      });
+      assert.equal(
+        allowed.headers.get('access-control-allow-origin'),
+        'https://client.invalid',
+      );
+      assert.equal((await call('invoices')).status, 401);
+      const limited = await call('invoices', {
+        'x-forwarded-for': '192.0.2.18',
+      });
+      assert.equal(limited.status, 429);
+      assert.ok(limited.headers.get('retry-after'));
+      assert.equal((await call('health')).status, 200);
+      assert.ok(logs.length > 0);
+      assert.ok(!logs.join('').includes(secret));
+      assert.ok(logs.some((line) => JSON.parse(line).status === 429));
+    } finally {
+      console.log = original;
+      if (prod) await prod.close();
+      for (const key of Object.keys(process.env))
+        if (!(key in previous)) delete process.env[key];
+      Object.assign(process.env, previous);
+    }
+  });
+  if (process.env.AR_BENCHMARK === '1')
+    await t.test('Authenticated dashboard load smoke', async () => {
+      const invoices = Array.from({ length: 1000 }, (_, i) => ({
+        number: 'BENCH-' + i,
+        customerId: id,
+        organisationId: a,
+        issuedOn: new Date('2025-01-01'),
+        dueOn: new Date('2025-02-01'),
+        currency: 'INR',
+        amountMinor: 12345n,
+      }));
+      await db.invoice.createMany({ data: invoices });
+      const expected = await request('dashboard', 200);
+      const times = [];
+      const start = performance.now();
+      await Promise.all(
+        Array.from({ length: 5 }, async () => {
+          for (let i = 0; i < 20; i++) {
+            const before = performance.now();
+            assert.deepEqual(await request('dashboard', 200), expected);
+            times.push(performance.now() - before);
+          }
+        }),
+      );
+      times.sort((a, b) => a - b);
+      console.log(
+        JSON.stringify({
+          requests: times.length,
+          concurrency: 5,
+          elapsedMs: Math.round(performance.now() - start),
+          p50Ms: Math.round(times[49]),
+          p95Ms: Math.round(times[94]),
+        }),
+      );
+    });
 });

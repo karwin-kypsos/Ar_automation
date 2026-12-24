@@ -15,8 +15,8 @@ jobs:
     env:
       DATABASE_URL: postgresql://postgres:test@localhost:5432/postgres
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: npm
@@ -26,3 +26,16 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: npm run test:integration
+      - run: npm audit --omit=dev --audit-level=high
+      - name: Exercise backup and recovery in the disposable service
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          for file in scripts/backup.sh scripts/restore.sh test/recovery.sh; do
+            docker cp "$file" "$PG_CONTAINER:/tmp/"
+          done
+          docker exec -u postgres -e PGDATABASE=postgres -e PGUSER=postgres -e AR_DISPOSABLE_DB=yes "$PG_CONTAINER" sh /tmp/recovery.sh
+          docker exec -u postgres "$PG_CONTAINER" psql -X -d postgres -c "CREATE ROLE ar_runtime LOGIN PASSWORD 'ci_disposable'"
+          docker exec -i -u postgres "$PG_CONTAINER" psql -X -d postgres -v runtime=ar_runtime < scripts/runtime.sql
+      - name: Build and smoke-test deployment images
+        run: sh test/container.sh

@@ -1,3 +1,4 @@
+import { RequestStats, OperationsController } from './operations';
 import { AdviceController } from './advice/controller';
 import { ReportsController } from './reports.controller';
 import { CollectionsController } from './reminders/controller';
@@ -16,6 +17,7 @@ class HealthController {
 }
 @Module({
   controllers: [
+    OperationsController,
     AdviceController,
     ReportsController,
     CollectionsController,
@@ -25,6 +27,6 @@ class HealthController {
     CustomersController,
     InvoicesController,
   ],
-  providers: [StripeSandbox, PrismaService, AuthGuard],
+  providers: [RequestStats, StripeSandbox, PrismaService, AuthGuard],
 })
 export class AppModule {}

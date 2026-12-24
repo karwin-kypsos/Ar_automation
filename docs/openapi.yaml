@@ -1,11 +1,46 @@
 openapi: 3.0.3
 info:
   title: Krypsos AR API
-  version: 0.7.0
-  description: Backend API contract. Money amounts are decimal strings in minor units; dates are YYYY-MM-DD.
+  version: 0.8.0
+  description: Requests may return 429 with Retry-After. Responses include X-Request-Id. Money amounts are decimal strings in minor units; dates are YYYY-MM-DD.
 servers:
   - url: /api/v1
 paths:
+  /ready:
+    get:
+      summary: Check database readiness
+      security: []
+      responses:
+        '200':
+          description: Ready
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string, enum: [ready]}
+        '503': {description: Database or schema unavailable}
+  /metrics:
+    get:
+      summary: Read per-process monitoring counters
+      security:
+        - monitoringToken: []
+      responses:
+        '200':
+          description: Totals since process startup
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  requests: {type: integer}
+                  serverErrors: {type: integer}
+                  clientErrors: {type: integer}
+                  rateLimited: {type: integer}
+                  durationMs: {type: integer}
+                  uptimeSeconds: {type: integer}
+        '401': {description: Invalid monitoring token}
+        '404': {description: Monitoring endpoint disabled}
   /health:
     get:
       security: []
@@ -607,6 +642,10 @@ security:
   - bearerAuth: []
 components:
   securitySchemes:
+    monitoringToken:
+      type: http
+      scheme: bearer
+      description: Dedicated operator token
     bearerAuth:
       type: http
       scheme: bearer
