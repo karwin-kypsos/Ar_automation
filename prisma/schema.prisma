@@ -66,6 +66,7 @@ model Invoice {
   @@index([organisationId, customerId])
 }
 model Payment {
+  events PaymentEvent[]
   id             String       @id @default(uuid()) @db.Uuid
   organisationId String       @db.Uuid
   customerId     String       @db.Uuid
@@ -91,4 +92,18 @@ model PaymentAllocation {
   invoice        Invoice @relation(fields: [organisationId, invoiceId], references: [organisationId, id])
   @@unique([organisationId, paymentId, invoiceId])
   @@index([organisationId, invoiceId])
+}
+
+model PaymentEvent {
+  id             String   @id @default(uuid()) @db.Uuid
+  organisationId String   @db.Uuid
+  paymentId      String   @db.Uuid
+  payment        Payment  @relation(fields: [organisationId, paymentId], references: [organisationId, id])
+  subject        String
+  action         String
+  requestId      String?  @db.Uuid
+  details        Json
+  createdAt      DateTime @default(now())
+  @@unique([organisationId, paymentId, requestId])
+  @@index([organisationId, createdAt, id])
 }

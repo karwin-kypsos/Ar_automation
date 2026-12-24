@@ -15,24 +15,27 @@ test('OIDC, membership and invoice isolation', async (t) => {
     OIDC_AUDIENCE: audience,
     OIDC_JWKS_URI: issuer + '/keys',
   });
-  const app = await createApp();
-  const db = app.get(PrismaService);
+  // Audit events are immutable. Run all fixtures in a disposable schema.
+  const schema = 'ar_test_' + randomUUID().replaceAll('-', '');
+  const database = new URL(process.env.DATABASE_URL);
+  database.searchParams.set('schema', schema);
+  process.env.DATABASE_URL = database.toString();
+  const admin = new PrismaService();
   const ids = [];
+  let app;
   t.after(async () => {
-    const where = { organisationId: { in: ids } };
     try {
-      await db.$transaction([
-        db.paymentAllocation.deleteMany({ where }),
-        db.payment.deleteMany({ where }),
-        db.invoice.deleteMany({ where }),
-        db.customer.deleteMany({ where }),
-        db.membership.deleteMany({ where }),
-        db.organisation.deleteMany({ where: { id: { in: ids } } }),
-      ]);
+      await app?.close();
+      await admin.$executeRawUnsafe(
+        'DROP SCHEMA IF EXISTS "' + schema + '" CASCADE',
+      );
     } finally {
-      await app.close();
+      await admin.$disconnect();
     }
   });
+  execFileSync('npm', ['run', 'db:deploy']);
+  app = await createApp();
+  const db = app.get(PrismaService);
   const { privateKey, publicKey } = await generateKeyPair('RS256');
   // Only replace key retrieval. The guard verifies real signatures and claims.
   app.get(AuthGuard).jwks = async () => publicKey;
@@ -73,6 +76,10 @@ test('OIDC, membership and invoice isolation', async (t) => {
       body: JSON.stringify(body),
     });
     const data = await res.json();
+    if (Array.isArray(status)) {
+      assert.ok(status.includes(res.status), JSON.stringify(data));
+      return res.status;
+    }
     assert.equal(res.status, status, JSON.stringify(data));
     return data;
   }
@@ -176,11 +183,126 @@ test('OIDC, membership and invoice isolation', async (t) => {
     (await request('invoices/ageing', 200, undefined, b)).rows,
     [],
   );
+  await t.test(
+    'Manual receipts, retries, settlement and reconciliation',
+    async () => {
+      const receipt = {
+        customerId: id,
+        externalId: 'bank-1',
+        amountMinor: '12000',
+        receivedAt: '2026-01-01T12:00:00Z',
+      };
+      const record = () => request('payments', 201, receipt);
+      const [p, replay] = await Promise.all([record(), record()]);
+      assert.equal(p.id, replay.id);
+      await request('payments', 409, { ...receipt, amountMinor: '12001' });
+      await request('payments', 404, receipt, b);
+      await request('payments/' + p.id, 404, undefined, b);
+      assert.equal((await request('payments?limit=1', 200)).length, 1);
+      assert.equal(
+        (await request('reconciliation', 200))[0].unappliedMinor,
+        '12000',
+      );
+      const second = (await request('invoices?q=AR-2', 200))[0];
+      const line = (invoiceId, amountMinor) => ({ invoiceId, amountMinor });
+      const allocate = (items) => ({
+        paymentId: p.id,
+        requestId: randomUUID(),
+        items,
+      });
+      await request('allocations', 409, allocate([line(draft.id, '1')]));
+      await request(
+        'allocations',
+        409,
+        allocate([line(second.id, '55'), line(row.id, '11946')]),
+      );
+      await request(
+        'allocations',
+        400,
+        allocate([line(row.id, '1'), line(row.id, '1')]),
+      );
+      assert.equal(
+        (await request('payments/' + p.id, 200)).unappliedMinor,
+        '12000',
+      );
+      const split = allocate([line(row.id, '10000'), line(second.id, '55')]);
+      await request('allocations', 404, split, b);
+      const apply = () => request('allocations', 201, split);
+      const both = await Promise.all([apply(), apply()]);
+      assert.ok(both.every((x) => x.unappliedMinor === '1945'));
+      await request('allocations', 409, {
+        ...split,
+        items: [line(row.id, '1')],
+      });
+      assert.equal(
+        (await request('invoices/' + second.id, 200)).status,
+        'PAID',
+      );
+      const race = () =>
+        request('allocations', [201, 409], allocate([line(row.id, '1945')]));
+      assert.deepEqual(
+        (await Promise.all([race(), race()])).sort(),
+        [201, 409],
+      );
+      assert.equal((await request('invoices/' + row.id, 200)).status, 'PAID');
+      assert.deepEqual(await request('reconciliation', 200), []);
+      assert.deepEqual(await request('audit-logs', 200, undefined, b), []);
+      const logs = await request('audit-logs', 200);
+      assert.equal(logs.length, 3);
+      assert.ok(logs.every((x) => x.subject === subject));
+      await assert.rejects(
+        db.paymentEvent.delete({ where: { id: logs[0].id } }),
+        /append-only/,
+      );
+      await assert.rejects(
+        db.paymentEvent.update({
+          where: { id: logs[0].id },
+          data: { action: 'changed' },
+        }),
+        /append-only/,
+      );
+      const third = await request('invoices', 201, {
+        ...invoice,
+        number: 'AR-3',
+        amountMinor: '100',
+      });
+      const pay = (externalId, customerId = id) =>
+        request('payments', 201, {
+          ...receipt,
+          customerId,
+          externalId,
+          amountMinor: '100',
+        });
+      const wrong = await pay('other', first[0].id);
+      const spend = (paymentId) => ({
+        ...allocate([line(third.id, '100')]),
+        paymentId,
+      });
+      await request('allocations', 409, spend(wrong.id));
+      const payments = await Promise.all([pay('left'), pay('right')]);
+      const results = await Promise.all(
+        payments.map((x) => request('allocations', [201, 409], spend(x.id))),
+      );
+      assert.deepEqual(results.sort(), [201, 409]);
+      assert.equal((await request('reconciliation', 200)).length, 2);
+    },
+  );
   await db.membership.update({
     where: { organisationId_subject: { organisationId: a, subject } },
     data: { role: 'VIEWER' },
   });
   await request('customers', 403, customer);
   await request('invoices', 403, invoice);
-  assert.equal((await request('invoices', 200)).length, 3);
+  await request('payments', 403, {
+    customerId: id,
+    externalId: 'blocked',
+    amountMinor: '10',
+    receivedAt: '2026-01-01T12:00:00Z',
+  });
+  await request('allocations', 403, {
+    paymentId: payment.id,
+    requestId: randomUUID(),
+    items: [{ invoiceId: row.id, amountMinor: '10' }],
+  });
+  assert.equal((await request('invoices', 200)).length, 4);
 });

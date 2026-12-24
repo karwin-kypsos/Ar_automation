@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Krypsos AR API
-  version: 0.2.0
+  version: 0.3.0
   description: Initial backend API contract. Money amounts are decimal strings in minor units; dates are YYYY-MM-DD.
 servers:
   - url: /api/v1
@@ -254,6 +254,82 @@ paths:
         '403': {description: Insufficient permissions}
         '404': {description: Record unavailable in selected organisation}
         '409': {description: Duplicate invoice number or invalid transition}
+  /payments:
+    parameters:
+      - $ref: '#/components/parameters/Organisation'
+    get:
+      summary: List payments ordered by ID
+      parameters:
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/After'
+      responses:
+        '200': {$ref: '#/components/responses/Payments'}
+        default: {description: Invalid query or insufficient access}
+    post:
+      summary: Record a manual payment using a unique reference per organisation
+      description: ADMIN or FINANCE. Repeating the same reference and payment returns the current payment without recording another receipt.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ManualPayment'}
+      responses:
+        '201': {$ref: '#/components/responses/Payment'}
+        '409': {description: Reference reused with different payment data}
+        '404': {description: Customer unavailable}
+        default: {description: Invalid input or insufficient access}
+  /payments/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Organisation'
+      - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+    get:
+      summary: Read payment balances and cumulative allocations
+      responses:
+        '200': {$ref: '#/components/responses/Payment'}
+        '404': {description: Payment unavailable}
+        default: {description: Invalid input or insufficient access}
+  /allocations:
+    parameters:
+      - $ref: '#/components/parameters/Organisation'
+    post:
+      summary: Apply a payment to one or more issued invoices atomically
+      description: ADMIN or FINANCE. Use a new requestId for each additional split. Replaying the same split returns the current payment.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Allocation'}
+      responses:
+        '201': {$ref: '#/components/responses/Payment'}
+        '409': {description: Invalid state, customer, currency, balance or conflicting request ID}
+        '404': {description: Payment or invoice unavailable}
+        default: {description: Invalid input or insufficient access}
+  /reconciliation:
+    parameters:
+      - $ref: '#/components/parameters/Organisation'
+    get:
+      summary: Review payments with unapplied funds in ID order
+      parameters:
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/After'
+      responses:
+        '200': {$ref: '#/components/responses/Payments'}
+        default: {description: Invalid query or insufficient access}
+  /audit-logs:
+    parameters:
+      - $ref: '#/components/parameters/Organisation'
+    get:
+      summary: Read payment events newest first
+      parameters:
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/After'
+      responses:
+        '200':
+          description: Append-only payment events
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/PaymentEvent'}}
+        default: {description: Invalid query or insufficient access}
 security:
   - bearerAuth: []
 components:
@@ -263,6 +339,8 @@ components:
       scheme: bearer
       bearerFormat: JWT
   parameters:
+    PageLimit: {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 100}}
+    After: {in: query, name: cursor, description: Last ID on previous page, schema: {type: string, format: uuid}}
     Organisation:
       name: X-Organisation-Id
       in: header
@@ -338,3 +416,72 @@ components:
               currency: {type: string}
               bucket: {type: string, enum: [CURRENT, '1-30', '31-60', '61-90', '91+']}
               outstandingMinor: {type: string}
+    ManualPayment:
+      type: object
+      additionalProperties: false
+      required: [customerId, externalId, receivedAt, amountMinor]
+      properties:
+        customerId: {type: string, format: uuid}
+        externalId: {type: string, minLength: 1, maxLength: 120, description: Stable reference without surrounding spaces}
+        receivedAt: {type: string, format: date-time}
+        amountMinor: {$ref: '#/components/schemas/IssueInvoice/properties/amountMinor'}
+    Line:
+      type: object
+      additionalProperties: false
+      required: [invoiceId, amountMinor]
+      properties:
+        invoiceId: {type: string, format: uuid}
+        amountMinor: {$ref: '#/components/schemas/IssueInvoice/properties/amountMinor'}
+    Allocation:
+      type: object
+      additionalProperties: false
+      required: [requestId, paymentId, items]
+      properties:
+        requestId: {type: string, format: uuid}
+        paymentId: {type: string, format: uuid}
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          description: Each invoice may appear once per request
+          items: {$ref: '#/components/schemas/Line'}
+    Payment:
+      type: object
+      required: [id, organisationId, customerId, externalId, receivedAt, provider, currency, amountMinor, allocatedMinor, unappliedMinor, allocations]
+      properties:
+        id: {type: string, format: uuid}
+        organisationId: {type: string, format: uuid}
+        customerId: {type: string, format: uuid}
+        externalId: {type: string}
+        receivedAt: {type: string, format: date-time}
+        provider: {type: string}
+        currency: {type: string}
+        amountMinor: {type: string}
+        allocatedMinor: {type: string}
+        unappliedMinor: {type: string}
+        allocations: {type: array, items: {$ref: '#/components/schemas/Line'}}
+    PaymentEvent:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        organisationId: {type: string, format: uuid}
+        paymentId: {type: string, format: uuid}
+        requestId: {type: string, format: uuid, nullable: true}
+        createdAt: {type: string, format: date-time}
+        subject: {type: string}
+        action: {type: string, enum: [RECORDED, ALLOCATED]}
+        details:
+          oneOf:
+            - {type: object, description: Manual payment fields and derived currency}
+            - {type: array, items: {$ref: '#/components/schemas/Line'}}
+  responses:
+    Payments:
+      description: Payment list
+      content:
+        application/json:
+          schema: {type: array, items: {$ref: '#/components/schemas/Payment'}}
+    Payment:
+      description: Current payment
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Payment'}

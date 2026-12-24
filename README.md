@@ -1,4 +1,4 @@
-# Krypsos AR — backend foundation (0.2.0)
+# Krypsos AR — backend foundation (0.3.0)
 
 Backend-only initial checkpoint, not a deployed or production-ready financial platform. The frontend and customer portal are the teammate's responsibility. This repository contains no frontend implementation.
 
@@ -13,7 +13,7 @@ Implemented in source:
 - Pure TypeScript domain tests
 - Versioned OpenAPI contract for the frontend
 
-Not implemented: organisation self-service onboarding, identity provider and membership provisioning UI, live payment gateway, actual payment allocation writes, signed payment webhooks, collection worker, email/WhatsApp, ERP integrations, disputes, audit records, AI, full e2e security and RLS. Do not use with live financial data.
+Not implemented: organisation self-service onboarding, identity provider and membership provisioning UI, live payment gateway, signed payment webhooks, collection worker, email/WhatsApp, ERP integrations, disputes, AI, full e2e security and RLS. Do not use with live financial data.
 
 ## Local setup
 
@@ -45,7 +45,7 @@ npm run provision -- add "$ORG_ID" "$FINANCE_SUBJECT" FINANCE
 
 ## Verification
 
-With a dedicated test DATABASE_URL, run `npm run db:deploy`, `npm run build`, `npm test` and `npm run test:integration`. The API test creates temporary organisations, verifies signed tokens using a test key instead of remote key discovery, and removes its fixtures. CI uses PostgreSQL 16. Test the actual issuer separately before deployment.
+With a dedicated test DATABASE_URL, run `npm run db:deploy`, `npm run build`, `npm test` and `npm run test:integration`. The API test creates a disposable schema (requires CREATE on the test database) and temporary organisations, verifies signed tokens using a test key instead of remote key discovery, and removes its fixtures. CI uses PostgreSQL 16. Test the actual issuer separately before deployment.
 
 Swagger UI at http://localhost:3000/docs/ serves the versioned API contract. With the server running and an access token from your issuer:
 
@@ -55,7 +55,7 @@ curl http://localhost:3000/api/v1/customers \
   -H "Authorization: Bearer $ACCESS_TOKEN" -H "X-Organisation-Id: $ORG_ID"
 ```
 
-Next steps include transactional, audited payment allocation. No live payments or notifications are enabled.
+Next steps include sandbox provider integration. No live payments or notifications are enabled.
 
 ## Collections API (v0.2)
 
@@ -66,3 +66,21 @@ All routes below use the existing /api/v1 prefix. Writes require ADMIN or FINANC
 - POST /invoices issues immediately. POST /invoices/drafts takes the same fields and reserves the number. POST /invoices/{id}/issue issues a draft. POST /invoices/{id}/void accepts unallocated drafts and issued invoices only.
 - GET /invoices/ageing returns nonempty buckets per currency. CURRENT includes amounts due today or later. Past-due buckets use UTC days and exclude settled invoices, drafts and voids.
 - POST /customers/import or /invoices/import accepts JSON with a csv string (up to 100 records, 80000 characters, 100 KiB request). Exact headers are name,email and customerId,number,amountMinor,issuedOn,dueOn respectively. Invoice imports issue immediately. Each batch succeeds or fails as a whole. Customer imports create new rows on every submission.
+
+## Manual reconciliation (v0.3)
+
+ADMIN and FINANCE can record and apply payments. VIEWER has read access only. These routes record money already received outside the system. They never initiate a transfer.
+
+1. POST /api/v1/payments with a stable bank reference, customer UUID, timestamp with offset and amount in minor units. The server assigns the organisation currency. Retry with identical data if the response is lost. Changing the reference creates another receipt.
+2. GET /api/v1/reconciliation for all unapplied and partially applied payments. Review the reference and compare against GET /api/v1/invoices?customerId=...&state=ISSUED. Leave uncertain items in the queue until confirmed.
+3. POST /api/v1/allocations with a fresh request UUID and up to 50 distinct invoice IDs. The entire split commits or rolls back. Reuse the same request UUID and lines for retries. A new UUID adds funds to existing allocations. Successful retries return the latest payment. Applied amounts cannot be reversed through this API.
+4. GET /api/v1/payments/{id} for balances and GET /api/v1/audit-logs for receipt and allocation events. The database rejects event updates, deletes and truncation. Use a separate restricted database role for runtime access in deployment.
+
+Example request bodies, with illustrative IDs:
+
+```json
+{"customerId":"00000000-0000-4000-8000-000000000001","externalId":"BANK-0042","receivedAt":"2026-01-05T08:00:00Z","amountMinor":"5000"}
+```
+```json
+{"paymentId":"00000000-0000-4000-8000-000000000002","requestId":"00000000-0000-4000-8000-000000000003","items":[{"invoiceId":"00000000-0000-4000-8000-000000000004","amountMinor":"3000"}]}
+```
