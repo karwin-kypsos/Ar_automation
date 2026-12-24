@@ -1,0 +1,14 @@
+import { Controller, Get, Module } from '@nestjs/common';
+import { PrismaService } from './prisma/prisma.service';
+import { AuthGuard } from './auth/auth.guard';
+import { CustomersController } from './customers/customers.controller';
+import { InvoicesController } from './invoices/invoices.controller';
+@Controller('health')
+class HealthController {
+  @Get() get(){ return {status:'ok'}; }
+}
+@Module({
+  controllers:[HealthController,CustomersController,InvoicesController],
+  providers:[PrismaService,AuthGuard]
+})
+export class AppModule {}

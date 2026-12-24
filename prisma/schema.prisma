@@ -1,0 +1,92 @@
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+enum Role {
+  ADMIN
+  FINANCE
+  VIEWER
+}
+enum InvoiceState {
+  DRAFT
+  ISSUED
+  VOID
+}
+model Organisation {
+  id          String       @id @default(uuid()) @db.Uuid
+  name        String
+  currency    String       @db.Char(3)
+  memberships Membership[]
+  customers   Customer[]
+  invoices    Invoice[]
+  payments    Payment[]
+  createdAt   DateTime     @default(now())
+}
+model Membership {
+  organisationId String       @db.Uuid
+  subject        String
+  role           Role
+  organisation   Organisation @relation(fields: [organisationId], references: [id])
+  @@id([organisationId, subject])
+  @@index([subject])
+}
+model Customer {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  name           String
+  email          String
+  createdAt      DateTime     @default(now())
+  organisation   Organisation @relation(fields: [organisationId], references: [id])
+  invoices       Invoice[]
+  payments       Payment[]
+  @@unique([organisationId, id])
+  @@index([organisationId, createdAt])
+}
+model Invoice {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  customerId     String       @db.Uuid
+  number         String
+  amountMinor    BigInt
+  currency       String       @db.Char(3)
+  issuedOn       DateTime     @db.Date
+  dueOn          DateTime     @db.Date
+  state          InvoiceState @default(ISSUED)
+  createdAt      DateTime     @default(now())
+  organisation   Organisation @relation(fields: [organisationId], references: [id])
+  customer       Customer     @relation(fields: [organisationId, customerId], references: [organisationId, id])
+  allocations    PaymentAllocation[]
+  @@unique([organisationId, id])
+  @@unique([organisationId, number])
+  @@index([organisationId, dueOn, state])
+}
+model Payment {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  customerId     String       @db.Uuid
+  provider       String
+  externalId     String
+  amountMinor    BigInt
+  currency       String       @db.Char(3)
+  receivedAt     DateTime
+  organisation   Organisation @relation(fields: [organisationId], references: [id])
+  customer       Customer     @relation(fields: [organisationId, customerId], references: [organisationId, id])
+  allocations    PaymentAllocation[]
+  @@unique([organisationId, id])
+  @@unique([organisationId, provider, externalId])
+  @@index([organisationId, receivedAt])
+}
+model PaymentAllocation {
+  id             String @id @default(uuid()) @db.Uuid
+  organisationId String @db.Uuid
+  paymentId      String @db.Uuid
+  invoiceId      String @db.Uuid
+  amountMinor    BigInt
+  payment        Payment @relation(fields: [organisationId, paymentId], references: [organisationId, id])
+  invoice        Invoice @relation(fields: [organisationId, invoiceId], references: [organisationId, id])
+  @@unique([organisationId, paymentId, invoiceId])
+  @@index([organisationId, invoiceId])
+}

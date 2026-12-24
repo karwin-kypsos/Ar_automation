@@ -1,0 +1,140 @@
+openapi: 3.0.3
+info:
+  title: Krypsos AR API
+  version: 0.1.0
+  description: Initial backend API contract. Money amounts are decimal strings in minor units; dates are YYYY-MM-DD.
+servers:
+  - url: /api/v1
+paths:
+  /health:
+    get:
+      security: []
+      responses:
+        '200':
+          description: Service running
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, enum: [ok]}
+  /customers:
+    parameters:
+      - $ref: '#/components/parameters/Organisation'
+    get:
+      summary: List up to 100 customers for the selected organisation
+      responses:
+        '200':
+          description: Customer list
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Customer'}}
+        '401': {description: Invalid or missing token}
+        '403': {description: No organisation access}
+    post:
+      summary: Create a customer (ADMIN or FINANCE)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateCustomer'}
+      responses:
+        '201':
+          description: Customer created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Customer'}
+        '400': {description: Invalid request}
+        '401': {description: Invalid or missing token}
+        '403': {description: Insufficient role or organisation access}
+  /invoices:
+    parameters:
+      - $ref: '#/components/parameters/Organisation'
+    get:
+      summary: List up to 100 invoices with computed balances
+      responses:
+        '200':
+          description: Invoice list
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Invoice'}}
+        '401': {description: Invalid or missing token}
+        '403': {description: No organisation access}
+    post:
+      summary: Issue an invoice (ADMIN or FINANCE)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/IssueInvoice'}
+      responses:
+        '201':
+          description: Invoice issued
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Invoice'}
+        '400': {description: Invalid amount or dates}
+        '401': {description: Invalid or missing token}
+        '403': {description: Insufficient role or organisation access}
+        '404': {description: Customer not found in organisation}
+        '409': {description: Invoice number already exists}
+security:
+  - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    Organisation:
+      name: X-Organisation-Id
+      in: header
+      required: true
+      schema: {type: string, format: uuid}
+  schemas:
+    CreateCustomer:
+      type: object
+      additionalProperties: false
+      required: [name, email]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 160}
+        email: {type: string, format: email, maxLength: 254}
+    Customer:
+      type: object
+      required: [id, organisationId, name, email, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        organisationId: {type: string, format: uuid}
+        name: {type: string}
+        email: {type: string, format: email}
+        createdAt: {type: string, format: date-time}
+    IssueInvoice:
+      type: object
+      additionalProperties: false
+      required: [customerId, number, amountMinor, issuedOn, dueOn]
+      properties:
+        customerId: {type: string, format: uuid}
+        number: {type: string, minLength: 1, maxLength: 80}
+        amountMinor:
+          type: string
+          pattern: '^[1-9][0-9]{0,15}$'
+          description: Positive integer, at most 9000000000000000 minor units
+          example: '20000000'
+        issuedOn: {type: string, format: date}
+        dueOn: {type: string, format: date}
+    Invoice:
+      type: object
+      required: [id, customerId, number, currency, issuedOn, dueOn, amountMinor, allocatedMinor, outstandingMinor, status]
+      properties:
+        id: {type: string, format: uuid}
+        customerId: {type: string, format: uuid}
+        number: {type: string}
+        currency: {type: string, minLength: 3, maxLength: 3, example: INR}
+        issuedOn: {type: string, format: date}
+        dueOn: {type: string, format: date}
+        amountMinor: {type: string, example: '20000000'}
+        allocatedMinor: {type: string, example: '0'}
+        outstandingMinor: {type: string, example: '20000000'}
+        status: {type: string, enum: [DRAFT, VOID, PAID, OVERDUE, PARTIALLY_PAID, OPEN]}
