@@ -1,7 +1,7 @@
 {
   "name": "krypsos-ar-backend",
   "private": true,
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Backend-only AR automation foundation",
   "scripts": {
     "dev": "tsc-watch --onSuccess \"node dist/main.js\"",
@@ -15,7 +15,9 @@
     "provision": "node scripts/provision.cjs",
     "reminders": "node dist/reminders/worker.js",
     "reminders:watch": "node dist/reminders/worker.js --watch",
-    "test:load": "AR_BENCHMARK=1 node --test test/api.cjs"
+    "test:load": "AR_BENCHMARK=1 node --test test/api.cjs",
+    "test:stage": "sh scripts/stage.sh",
+    "stage": "npm run db:generate && npm run build && sh scripts/stage.sh --serve"
   },
   "engines": {
     "node": ">=22.18.0"
@@ -38,9 +40,12 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
+    "@apidevtools/swagger-parser": "^13.1.0",
     "@types/express": "^5.0.6",
     "@types/node": "^22.0.0",
     "@types/swagger-ui-express": "^4.1.8",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
     "prisma": "^6.19.3",
     "tsc-watch": "^7.2.1",
     "typescript": "^5.7.0"

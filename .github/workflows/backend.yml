@@ -26,6 +26,8 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: npm run test:integration
+      - name: Verify HTTPS signing keys, CORS and scoped membership with a disposable database
+        run: npm run test:stage
       - run: npm audit --omit=dev --audit-level=high
       - name: Exercise backup and recovery in the disposable service
         env:

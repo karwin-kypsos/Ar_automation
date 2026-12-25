@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Krypsos AR API
-  version: 0.8.0
+  version: 0.9.0
   description: Requests may return 429 with Retry-After. Responses include X-Request-Id. Money amounts are decimal strings in minor units; dates are YYYY-MM-DD.
 servers:
   - url: /api/v1
@@ -54,6 +54,27 @@ paths:
                 required: [status]
                 properties:
                   status: {type: string, enum: [ok]}
+  /me/organisations:
+    get:
+      summary: List organisations available to the verified caller
+      description: Only the bearer token is required. Pick one returned ID for X-Organisation-Id on tenant routes. An empty array means no membership.
+      responses:
+        '200':
+          description: Current memberships ordered by organisation name and ID
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [id, name, currency, role]
+                  properties:
+                    id: {type: string, format: uuid}
+                    name: {type: string}
+                    currency: {type: string, pattern: '^[A-Z]{3}$'}
+                    role: {type: string, enum: [ADMIN, FINANCE, VIEWER]}
+        '401': {description: Invalid or missing token}
   /customers:
     parameters:
       - $ref: '#/components/parameters/Organisation'
@@ -336,7 +357,7 @@ paths:
             schema: {$ref: '#/components/schemas/Allocation'}
       responses:
         '201': {$ref: '#/components/responses/Payment'}
-        '409': {description: Invalid state, customer, currency, balance or conflicting request ID}
+        '409': {description: "Invalid state, customer, currency, balance or conflicting request ID"}
         '404': {description: Payment or invoice unavailable}
         default: {description: Invalid input or insufficient access}
   /reconciliation:

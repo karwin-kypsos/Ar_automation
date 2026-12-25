@@ -6,7 +6,8 @@ import { CheckoutController, StripeSandbox } from './checkout';
 import { PaymentsController } from './payments/payments.controller';
 import { Controller, Get, Module } from '@nestjs/common';
 import { PrismaService } from './prisma/prisma.service';
-import { AuthGuard } from './auth/auth.guard';
+import { OrganisationsController } from './auth/organisations.controller';
+import { TokenVerifier, AccessTokenGuard, AuthGuard } from './auth/auth.guard';
 import { CustomersController } from './customers/customers.controller';
 import { InvoicesController } from './invoices/invoices.controller';
 @Controller('health')
@@ -17,6 +18,7 @@ class HealthController {
 }
 @Module({
   controllers: [
+    OrganisationsController,
     OperationsController,
     AdviceController,
     ReportsController,
@@ -27,6 +29,13 @@ class HealthController {
     CustomersController,
     InvoicesController,
   ],
-  providers: [RequestStats, StripeSandbox, PrismaService, AuthGuard],
+  providers: [
+    TokenVerifier,
+    AccessTokenGuard,
+    RequestStats,
+    StripeSandbox,
+    PrismaService,
+    AuthGuard,
+  ],
 })
 export class AppModule {}

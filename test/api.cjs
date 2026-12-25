@@ -4,12 +4,13 @@ const { randomUUID } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { SignJWT, generateKeyPair } = require('jose');
 const { createApp } = require('../dist/main');
-const { AuthGuard } = require('../dist/auth/auth.guard');
+const { TokenVerifier } = require('../dist/auth/auth.guard');
 const { PrismaService } = require('../dist/prisma/prisma.service');
 
 test('OIDC, membership and invoice isolation', async (t) => {
   process.env.RATE_LIMIT_PER_MINUTE = '1000';
   delete process.env.METRICS_TOKEN;
+  const checkResponse = await require('./contract.cjs')();
   const issuer = 'https://issuer.invalid',
     audience = 'ar-test';
   Object.assign(process.env, {
@@ -58,7 +59,7 @@ test('OIDC, membership and invoice isolation', async (t) => {
   const db = app.get(PrismaService);
   const { privateKey, publicKey } = await generateKeyPair('RS256');
   // Only replace key retrieval. The guard verifies real signatures and claims.
-  app.get(AuthGuard).jwks = async () => publicKey;
+  app.get(TokenVerifier).jwks = async () => publicKey;
   await app.listen(0, '127.0.0.1');
   const url = await app.getUrl();
   const subject = randomUUID();
@@ -89,6 +90,7 @@ test('OIDC, membership and invoice isolation', async (t) => {
       body: JSON.stringify(body),
     });
     const data = await res.json();
+    checkResponse(method, path, res.status, data);
     if (Array.isArray(status)) {
       assert.ok(status.includes(res.status), JSON.stringify(data));
       return res.status;
@@ -99,6 +101,11 @@ test('OIDC, membership and invoice isolation', async (t) => {
   assert.equal((await fetch(url + '/docs/')).status, 200);
   assert.equal((await request('health', 200)).status, 'ok');
   await request('customers', 401, undefined, a, await sign('wrong'));
+  const memberships = 'me/organisations';
+  assert.deepEqual(await request(memberships, 200, undefined, b), [
+    { id: a, name: 'A', currency: 'INR', role: 'FINANCE' },
+  ]);
+  await request(memberships, 401, undefined, b, await sign('other'));
   await request('customers', 403, undefined, b);
   const customer = { name: 'Example', email: 'example@example.org' };
   const { id } = await request('customers', 201, customer);
@@ -783,6 +790,13 @@ test('OIDC, membership and invoice isolation', async (t) => {
     data: { role: 'VIEWER' },
   });
   await request('dashboard', 200);
+  assert.deepEqual(
+    (await request(memberships, 200)).map((x) => [x.id, x.role]),
+    [
+      [a, 'VIEWER'],
+      [b, 'ADMIN'],
+    ],
+  );
   await request('ai/priorities', 200);
   await request('ai/ask', 200, { question: 'DSO' });
   await request('customers', 403, customer);

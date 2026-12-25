@@ -1,4 +1,4 @@
-# Krypsos AR — backend foundation (0.8.0)
+# Krypsos AR — backend foundation (0.9.0)
 
 Backend release candidate for isolated testing. See the [deployment and recovery runbook](docs/operations.md) before rollout. The frontend and customer portal are the teammate's responsibility. This repository contains no frontend implementation.
 
@@ -31,6 +31,8 @@ Requirements: Node 22.18+; npm; Docker with Compose or PostgreSQL 16; an OIDC id
 API base: `http://localhost:3000/api/v1`. `GET /health` under this base is public. All customer/invoice endpoints require an access token and `X-Organisation-Id`; membership must exist in the database. VIEWER is read-only. Configure CORS_ORIGINS to the teammate's frontend URL.
 
 ## API for the frontend
+
+Start with the [local integration guide](docs/integration.md). Run `npm run stage` after `npm ci` for a disposable backend with synthetic finance and viewer accounts. GET /api/v1/me/organisations requires only a bearer token and returns the permitted organisation IDs, names, currencies and roles.
 
 See [docs/openapi.yaml](docs/openapi.yaml). Amounts like ₹2,00,000 are `"20000000"` minor units. The frontend must not submit balance, tenant ownership, currency, or calculated invoice status; the backend derives those.
 
